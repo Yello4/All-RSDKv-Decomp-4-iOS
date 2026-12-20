@@ -1,0 +1,9 @@
+[submodule "dependencies/tinyxml2"]
+	path = dependencies/tinyxml2
+	url = https://github.com/leethomason/tinyxml2.git
+[submodule "dependencies/stb-image"]
+	path = dependencies/stb-image
+	url = https://github.com/nothings/stb.git
+[submodule "dependencies/asio"]
+	path = dependencies/asio
+	url = https://github.com/chriskohlhoff/asio.git

@@ -1,0 +1,170 @@
+name: Build iOS IPA (unsigned)
+
+# Builds ONE unsigned AllRSDK.ipa with every Retro Engine decompilation behind one game library.
+# Each engine is compiled on its own and pre-linked into one object that exports only its entry point
+# (tools/prelink.sh), so engines with identical global names live in one binary. No game data is bundled.
+# A tag named ios-v* publishes a GitHub pre-release with the IPA.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['ios-v*']
+
+env:
+  SDL2_VERSION: "2.30.9"
+  OGG_VERSION: "1.3.5"
+  VORBIS_VERSION: "1.3.7"
+  THEORA_VERSION: "1.1.1"
+  IOS_DEPLOYMENT_TARGET: "13.0"
+  # engines linked into the app (each must build and pre-link cleanly)
+  ENGINES: "RSDKv3 RSDKv4 RSDKv4Plus"
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Version
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/ios-v* ]]; then V="${GITHUB_REF#refs/tags/ios-v}"; else V="0.0.${GITHUB_RUN_NUMBER}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "PORT_VERSION=$V" >> "$GITHUB_ENV"
+
+      - name: Toolchain info
+        run: |
+          xcodebuild -version
+          cmake --version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Fetch libogg / libvorbis / libtheora sources
+        run: |
+          set -euo pipefail
+          mkdir -p build-deps
+          fetch() { # name version
+            for base in https://ftp.osuosl.org/pub/xiph/releases https://downloads.xiph.org/releases; do
+              if curl -fsSL --retry 3 "$base/$1/lib$1-$2.tar.gz" -o "$RUNNER_TEMP/lib$1.tar.gz"; then
+                tar xzf "$RUNNER_TEMP/lib$1.tar.gz" -C build-deps
+                mv "build-deps/lib$1-$2" "build-deps/lib$1"
+                return 0
+              fi
+            done
+            echo "::error::Could not download lib$1-$2"; return 1
+          }
+          fetch ogg "$OGG_VERSION"
+          fetch vorbis "$VORBIS_VERSION"
+          fetch theora "$THEORA_VERSION"
+          cp tools/ogg_config_types.h build-deps/libogg/include/ogg/config_types.h
+          echo "DEPS_DIR=$PWD/build-deps" >> "$GITHUB_ENV"
+
+      - name: Build SDL2 (static library for iOS arm64)
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://github.com/libsdl-org/SDL/releases/download/release-$SDL2_VERSION/SDL2-$SDL2_VERSION.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/SDL2-$SDL2_VERSION" -B "$RUNNER_TEMP/sdl2-build" \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl2-ios" \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF
+          cmake --build "$RUNNER_TEMP/sdl2-build" --config Release -j "$(sysctl -n hw.ncpu)"
+          cmake --install "$RUNNER_TEMP/sdl2-build" --config Release
+          echo "SDL2_PREFIX=$RUNNER_TEMP/sdl2-ios" >> "$GITHUB_ENV"
+
+      - name: Build engines (each pre-linked to one object)
+        run: |
+          set -euo pipefail
+          for E in $ENGINES; do
+            echo "::group::$E"
+            tools/build-engine.sh "$E" || { echo "::error::$E failed"; grep -E "error:" -A3 "build-engines/$E.log" | head -80; exit 1; }
+            echo "::endgroup::"
+          done
+          ls -la build-engines/out
+
+      - name: Configure app (CMake, Xcode generator)
+        run: |
+          cmake -S . -B build-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
+            -DSDL2_DIR="$SDL2_PREFIX/lib/cmake/SDL2" \
+            -DALLRSDK_DEPS_DIR="$DEPS_DIR" \
+            -DALLRSDK_ENGINE_DIR="$PWD/build-engines/out" \
+            -DALLRSDK_ENGINES="$(echo $ENGINES | tr ' ' ';')" \
+            -DALLRSDK_PORT_VERSION="$PORT_VERSION" \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY=""
+
+      - name: Build app (unsigned)
+        run: |
+          set -o pipefail
+          cmake --build build-ios --config Release --target AllRSDK -- \
+            -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build-ios.log
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          grep -E "error:|ld: |Undefined symbols|duplicate symbol|\*\* BUILD FAILED" -A4 build-ios.log | head -200 || true
+
+      - name: Package unsigned IPA (and check that no game data is inside)
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find build-ios -type d -name "*.app" -path "*Release-iphoneos*" | head -n 1)
+          if [ -z "$APP_PATH" ]; then echo "::error::No .app was produced"; exit 1; fi
+          echo "App bundle: $APP_PATH"
+          find "$APP_PATH" -type f | sed "s|$APP_PATH/||" | sort
+          BAD=$(find "$APP_PATH" -type f \( -iname "*.rsdk" -o -iname "Data.bin" -o -iname "*.ogg" -o -iname "*.ogv" -o -iname "*.mp3" -o -iname "*.m4a" -o -iname "*.wav" -o -iname "*.txt" -o -iname "mod.ini" -o -iname "GameConfig.bin" \) || true)
+          if [ -n "$BAD" ]; then echo "::error::Game data / media found inside the app: $BAD"; exit 1; fi
+          if [ -d "$APP_PATH/Data" ] || [ -d "$APP_PATH/Scripts" ] || [ -d "$APP_PATH/mods" ]; then echo "::error::Data/Scripts/mods folder in the app"; exit 1; fi
+          BIN="$APP_PATH/$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_PATH/Info.plist")"
+          file "$BIN"
+          echo "Engines linked in:"
+          nm -gU "$BIN" | grep "AllRSDK_Engine_" || { echo "::error::no engine entry points"; exit 1; }
+          /usr/libexec/PlistBuddy -c "Print :UIFileSharingEnabled" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :LSSupportsOpeningDocumentsInPlace" "$APP_PATH/Info.plist"
+          mkdir -p ipa/Payload
+          cp -R "$APP_PATH" ipa/Payload/
+          (cd ipa && zip -qry ../AllRSDK.ipa Payload)
+          ls -la AllRSDK.ipa
+          unzip -l AllRSDK.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AllRSDK-iOS-unsigned-ipa
+          path: AllRSDK.ipa
+          if-no-files-found: error
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build-ios.log
+            build-engines/*.log
+            build-engines/out/*.undefined.txt
+          if-no-files-found: ignore
+
+      - name: Publish GitHub pre-release
+        if: startsWith(github.ref, 'refs/tags/ios-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: AllRSDK.ipa
+          name: All RSDK iOS ${{ github.ref_name }}
+          prerelease: true
+          body_path: docs/release-notes.md
