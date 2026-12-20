@@ -1,12 +1,17 @@
-Unsigned iOS build of **All RSDK**: one game library with the Retro Engine decompilations inside one app. **No game data included.**
+Unsigned iOS build of **All RSDK**: one game library with every Retro Engine decompilation inside one app. **No game data, mods, scripts, videos or music included.**
+
+**Engines in this build:** RSDKv2 (Sonic Nexus 2008 demo, `Data.bin`) · RSDKv3 (Sonic CD) · RSDKv4 (Sonic 1/2) · RSDKv4+ (v4 fan games) · RSDKv5 + Sonic Mania · RSDKv5U + Sonic Mania
 
 1. Install **AllRSDK.ipa** with SideStore, AltStore, Sideloadly or TrollStore.
-2. Open it, tap **+ > Import Data File**, pick your Data.rsdk / Data.bin from Files. The engine is picked from the data (badge on each game); change it in ••• > Engine.
-3. ••• on a game: rename, Engine, Origins Data, icon/banner/logo, Mods (on/off, drag to reorder, add a mod folder), Delete Game.
-4. Each game has its own saves, mods, settings and log in Files > On My iPhone > All RSDK > Games/<name>. Read HOW TO USE.txt there.
-5. To switch games, close the app from the app switcher and reopen it.
+2. Open it, tap **+ > Import Data File…** and pick your `Data.rsdk` / `Data.bin` in Files. The engine is picked from the data (badge on each game); change it in ••• > Engine (RSDKv4 vs RSDKv4+, RSDKv5 vs RSDKv5U).
+3. ••• (or long-press) on a game: rename, Engine, Origins Data, icon/banner/logo from Photos or Files, Mods (on/off, Edit to drag the order, + to add a mod folder from Files), **Delete Game** (red confirmation; deletes the game's whole folder incl. data, saves, mods and art).
+4. Each game has its own folder in Files > On My iPhone > All RSDK > Games/<name>: data, `saves/`, `mods/` (`modconfig.ini`, `modlog.txt`), settings and `log.txt`. Read `HOW TO USE.txt` at the top.
+5. ♪ in the library: your own launcher music from `Launcher/` (Choose Music, on/off, volume, Remove). It stops before a game starts.
+6. To switch games, close the app from the app switcher and reopen it.
 
-Sonic Origins: Sonic 1/2 → RSDKv4/v4+, Sonic CD → RSDKv3 (Origins Data = Origins). Sonic 3 & Knuckles from Origins can't be played (its code isn't decompiled); the library tells you so.
-DLC (Origins Plus / Mania Plus) is disabled, as the decomp licenses require. Built and checked in CI only; not tested on a device yet.
+**Sonic Origins data:** Sonic 1/2 → RSDKv4 or RSDKv4+ (the engine detects Origins data itself). Sonic CD → RSDKv3 with ••• > Origins Data = Origins (GameType=1; files named "…origins…" are guessed). **Sonic 3 & Knuckles from Origins can't be played** – its game code has never been decompiled; the library recognises an RSDKv5 pack that isn't Sonic Mania and explains this instead of booting. DLC (Origins Plus / Mania Plus) stays disabled, as the decomp licenses require.
 
-Engines in this build: see the "Engines linked in" step of the CI run and HOW TO USE.txt in the app's folder.
+**RSDKv2** is a new iOS port: on-screen touch controls (d-pad left, A/B right, START top right) appear when you touch the screen; game controllers work too.
+**Mods:** mod files are matched relative to the mod folder in every engine (the old "first Data/ in the path" bug never matched on iOS). Sonic Mania code mods (.dll/.so) can't run on iOS; data mods can.
+
+Built and checked in GitHub Actions only (compiles, links, no game data in the IPA); **not tested on a device yet**.
