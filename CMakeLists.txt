@@ -12,7 +12,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(AllRSDK C CXX OBJC OBJCXX)
 
-set(ALLRSDK_ENGINES "RSDKv2;RSDKv3;RSDKv4;RSDKv4Plus" CACHE STRING "Engines linked into the app")
+set(ALLRSDK_ENGINES "RSDKv2;RSDKv3;RSDKv4;RSDKv4Plus;RSDKv5;RSDKv5U" CACHE STRING "Engines linked into the app")
 set(ALLRSDK_ENGINE_DIR "${CMAKE_SOURCE_DIR}/build-engines/out" CACHE PATH "Folder with the pre-linked <Engine>.o files")
 set(ALLRSDK_DEPS_DIR "${CMAKE_SOURCE_DIR}/build-deps" CACHE PATH "libogg/, libvorbis/, libtheora/ sources")
 set(ALLRSDK_PORT_VERSION "dev" CACHE STRING "Version shown in the app")
