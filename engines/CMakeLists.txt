@@ -108,12 +108,14 @@ elseif(ALLRSDK_ENGINE STREQUAL "RSDKv2")
 
 elseif(ALLRSDK_ENGINE STREQUAL "RSDKv5" OR ALLRSDK_ENGINE STREQUAL "RSDKv5U")
     include(${CMAKE_CURRENT_SOURCE_DIR}/RSDKv5/engine.cmake)
+    list(APPEND ENGINE_DEFS ALLRSDK_V5_ENTRY=AllRSDK_Engine_${ALLRSDK_ENGINE} ALLRSDK_V5_MAIN=AllRSDK_${ALLRSDK_ENGINE}_main)
 
 else()
     message(FATAL_ERROR "Unknown engine ${ALLRSDK_ENGINE}")
 endif()
 
-add_library(engine OBJECT ${ENGINE_SOURCES} ${ENGINE_EXTRA_SOURCES})
+set(ENGINE_EXTRA_SOURCES_LATE ${ENGINE_EXTRA_SOURCES})
+add_library(engine OBJECT ${ENGINE_SOURCES})
 target_include_directories(engine PRIVATE ${ENGINE_INCLUDES} ${COMMON_INCLUDES})
 target_compile_definitions(engine PRIVATE ${COMMON_DEFS} ${ENGINE_DEFS})
 target_compile_options(engine PRIVATE
@@ -128,14 +130,20 @@ endif()
 
 set(ENTRY _AllRSDK_Engine_${ALLRSDK_ENGINE})
 set(OBJ_LIST ${CMAKE_BINARY_DIR}/objects.txt)
-file(GENERATE OUTPUT ${OBJ_LIST} CONTENT "$<JOIN:$<TARGET_OBJECTS:engine>,\n>\n")
+if(TARGET mania)
+    file(GENERATE OUTPUT ${OBJ_LIST} CONTENT "$<JOIN:$<TARGET_OBJECTS:engine>,\n>\n$<JOIN:$<TARGET_OBJECTS:mania>,\n>\n")
+    set(EXTRA_DEPS mania $<TARGET_OBJECTS:mania>)
+else()
+    file(GENERATE OUTPUT ${OBJ_LIST} CONTENT "$<JOIN:$<TARGET_OBJECTS:engine>,\n>\n")
+    set(EXTRA_DEPS)
+endif()
 set(OUT_OBJ ${ALLRSDK_OUT_DIR}/${ALLRSDK_ENGINE}.o)
 
 add_custom_command(
     OUTPUT ${OUT_OBJ}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${ALLRSDK_OUT_DIR}
     COMMAND sh ${ROOT}/tools/prelink.sh ${OBJ_LIST} ${ENTRY} ${OUT_OBJ} ${CMAKE_OSX_DEPLOYMENT_TARGET}
-    DEPENDS engine $<TARGET_OBJECTS:engine> ${ROOT}/tools/prelink.sh
+    DEPENDS engine $<TARGET_OBJECTS:engine> ${EXTRA_DEPS} ${ROOT}/tools/prelink.sh
     COMMAND_EXPAND_LISTS
     VERBATIM)
 add_custom_target(prelinked ALL DEPENDS ${OUT_OBJ})

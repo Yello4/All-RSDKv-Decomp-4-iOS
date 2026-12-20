@@ -18,9 +18,9 @@ env:
   THEORA_VERSION: "1.1.1"
   IOS_DEPLOYMENT_TARGET: "13.0"
   # engines linked into the app (each must build and pre-link cleanly)
-  ENGINES: "RSDKv3 RSDKv4 RSDKv4Plus"
+  ENGINES: "RSDKv2 RSDKv3 RSDKv4 RSDKv4Plus"
   # engines still being ported: compiled to see how far they get, not linked into the app
-  PROBE_ENGINES: "RSDKv2"
+  PROBE_ENGINES: "RSDKv5 RSDKv5U"
 
 permissions:
   contents: write
