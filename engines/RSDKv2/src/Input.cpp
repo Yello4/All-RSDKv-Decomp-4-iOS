@@ -216,10 +216,16 @@ void ReadInputDevice() {
 #if RETRO_USING_SDL2
     int length           = 0;
     const byte *keyState = SDL_GetKeyboardState(&length);
+#if RETRO_PLATFORM == RETRO_iOS
+    ReadTouchControls(); // All-RSDK iOS: on-screen controls, added on top of keyboard / controller
+#define V2_TOUCH(i) ((i) < 8 && v2TouchHeld[i])
+#else
+#define V2_TOUCH(i) false
+#endif
 
     if (inputType == 0) {
         for (int i = 0; i < INPUT_ANY; i++) {
-            if (keyState[inputDevice[i].keyMappings]) {
+            if (keyState[inputDevice[i].keyMappings] || V2_TOUCH(i)) {
                 inputDevice[i].setHeld();
                 if (!inputDevice[INPUT_ANY].hold)
                     inputDevice[INPUT_ANY].setHeld();
@@ -228,7 +234,7 @@ void ReadInputDevice() {
         }
     } else if (inputType == 1) {
         for (int i = 0; i < INPUT_ANY; i++) {
-            if (getControllerButton(inputDevice[i].contMappings)) {
+            if (getControllerButton(inputDevice[i].contMappings) || V2_TOUCH(i)) {
                 inputDevice[i].setHeld();
                 if (!inputDevice[INPUT_ANY].hold)
                     inputDevice[INPUT_ANY].setHeld();
@@ -239,7 +245,7 @@ void ReadInputDevice() {
 
     bool isPressed = false;
     for (int i = 0; i < INPUT_MAX; i++) {
-        if (keyState[inputDevice[i].keyMappings]) {
+        if (keyState[inputDevice[i].keyMappings] || V2_TOUCH(i)) {
             isPressed = true;
             break;
         }

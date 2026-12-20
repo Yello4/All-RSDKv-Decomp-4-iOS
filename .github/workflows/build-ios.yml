@@ -19,6 +19,8 @@ env:
   IOS_DEPLOYMENT_TARGET: "13.0"
   # engines linked into the app (each must build and pre-link cleanly)
   ENGINES: "RSDKv3 RSDKv4 RSDKv4Plus"
+  # engines still being ported: compiled to see how far they get, not linked into the app
+  PROBE_ENGINES: "RSDKv2"
 
 permissions:
   contents: write
@@ -91,6 +93,17 @@ jobs:
             echo "::endgroup::"
           done
           ls -la build-engines/out
+
+      - name: Probe engines still being ported (not linked)
+        if: env.PROBE_ENGINES != ''
+        continue-on-error: true
+        run: |
+          for E in $PROBE_ENGINES; do
+            echo "::group::$E"
+            if tools/build-engine.sh "$E"; then echo "PROBE OK: $E"; else echo "::warning::probe $E failed"; grep -E "error:" -A3 "build-engines/$E.log" | head -60; fi
+            echo "::endgroup::"
+          done
+          rm -f $(for E in $PROBE_ENGINES; do echo build-engines/out/$E.o; done)
 
       - name: Configure app (CMake, Xcode generator)
         run: |

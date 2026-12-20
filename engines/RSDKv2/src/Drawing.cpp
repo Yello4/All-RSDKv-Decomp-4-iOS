@@ -307,6 +307,9 @@ void FlipScreen() {
 #if RETRO_USING_SDL2
     SDL_SetRenderTarget(Engine.renderer, NULL);
     SDL_RenderCopy(Engine.renderer, Engine.screenBuffer, NULL, NULL);
+#if RETRO_PLATFORM == RETRO_iOS
+    DrawTouchControls(Engine.renderer); // All-RSDK iOS
+#endif
 
     SDL_RenderPresent(Engine.renderer);
 #endif
