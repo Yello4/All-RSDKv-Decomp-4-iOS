@@ -486,6 +486,17 @@ static UIImage *RLPrepareImage(UIImage *img, RLArtKind kind)
 
 - (void)refreshData
 {
+    // a Data.rsdk.xmf / Data.bin.xmf copied in from an Android APK: drop the .xmf so the engines find it
+    for (NSString *item in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:self.dir error:nil]) {
+        if ([item.pathExtension caseInsensitiveCompare:@"xmf"] != NSOrderedSame)
+            continue;
+        NSString *inner = item.stringByDeletingPathExtension;
+        if (!inner.pathExtension.length)
+            inner = [inner stringByAppendingPathExtension:@"rsdk"];
+        NSString *to = [self.dir stringByAppendingPathComponent:inner];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:to])
+            [[NSFileManager defaultManager] moveItemAtPath:[self.dir stringByAppendingPathComponent:item] toPath:to error:nil];
+    }
     self.dataKind = RLDataNone;
     self.dataName = @"";
     self.dataSize = -1;
@@ -2267,8 +2278,26 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) { RLSetOrder = 0, RLSetLook, RLSet
     if (!url)
         return;
     NSString *ext = url.pathExtension.lowercaseString;
+    // Android APKs ship the data as Data.rsdk.xmf (the extension only stops the APK from compressing it)
+    BOOL xmf = [ext isEqualToString:@"xmf"];
+    if (xmf) {
+        NSString *inner = url.URLByDeletingPathExtension.pathExtension.lowercaseString;
+        ext             = [inner isEqualToString:@"bin"] ? @"bin" : @"rsdk";
+        BOOL sc         = [url startAccessingSecurityScopedResource];
+        NSFileHandle *fh = [NSFileHandle fileHandleForReadingFromURL:url error:nil];
+        NSData *head    = [fh readDataOfLength:2];
+        [fh closeFile];
+        if (sc)
+            [url stopAccessingSecurityScopedResource];
+        if (head.length == 2 && ((const char *)head.bytes)[0] == 'P' && ((const char *)head.bytes)[1] == 'K') {
+            [self alert:@"Unzip this file first"
+                   text:@"This .xmf is a compressed archive. Open it in the Files app (tap it to unzip), then import the file inside."
+                actions:@[]];
+            return;
+        }
+    }
     if (![ext isEqualToString:@"rsdk"] && ![ext isEqualToString:@"bin"]) {
-        [self alert:@"Not a game data file" text:@"Pick a Data.rsdk (RSDKv3, v4, v5) or Data.bin (RSDKv2) file." actions:@[]];
+        [self alert:@"Not a game data file" text:@"Pick a Data.rsdk (RSDKv3, v4, v5), Data.bin (RSDKv2) or Data.rsdk.xmf (Android) file." actions:@[]];
         return;
     }
     BOOL scoped     = [url startAccessingSecurityScopedResource];
@@ -2285,6 +2314,8 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) { RLSetOrder = 0, RLSetLook, RLSet
     }
     NSString *original = url.lastPathComponent;
     NSString *base     = original.stringByDeletingPathExtension;
+    if (xmf && base.pathExtension.length)
+        base = base.stringByDeletingPathExtension;
     NSString *guess    = [base caseInsensitiveCompare:@"Data"] == NSOrderedSame ? @"" : base;
     BOOL origins       = [original.lowercaseString containsString:@"origins"];
 
