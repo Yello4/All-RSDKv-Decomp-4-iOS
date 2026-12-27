@@ -101,7 +101,7 @@ static NSString *RLByteString(long long bytes)
 //   Launcher/background.jpg|png   library background
 //   Launcher/title.png            title logo in the top bar
 //   Launcher/Art/<key>/banner.jpg|png + logo.png   default card art, matched to games by name / engine
-//     keys: sonic1 sonic2 soniccd sonic3k nexus forever absolute mania origins (origins/logo.png = Origins badge)
+//     keys: retrosonic sonic1 sonic2 soniccd sonic3k nexus forever absolute mania
 // A game's own banner.png / logo.png (picked in its settings) always wins.
 // ---------------------------------------------------------------------------------------------
 
@@ -148,6 +148,8 @@ static BOOL RLHasWord(NSString *hay, NSString *word)
 static NSString *RLThemeKey(NSString *name, NSString *dataName, NSString *folder, RLEngine engine, BOOL notMania)
 {
     NSString *h = [[NSString stringWithFormat:@"%@ %@ %@", name ?: @"", folder ?: @"", dataName ?: @""] lowercaseString];
+    if ([h containsString:@"retro sonic"] || [h containsString:@"retro-sonic"] || [h containsString:@"retrosonic"])
+        return @"retrosonic";
     if ([h containsString:@"nexus"] || engine == RLEngineV2)
         return @"nexus";
     if ([h containsString:@"forever"])
@@ -841,9 +843,8 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
 - (void)showGame:(RLGame *)game
 {
     self.bannerView.image = [game art:RLArtBanner];
-    UIImage *originsLogo  = game.originsEffective > 0 ? RLLauncherImage(@"Art/origins", @"logo") : nil;
-    self.originsView.image  = originsLogo;
-    self.originsView.hidden = originsLogo == nil;
+    self.originsView.image  = nil; // no Sonic Origins logo on cards
+    self.originsView.hidden = YES;
     self.iconView.hidden    = self.compactRow;
     self.nameLabel.hidden   = self.compactRow;
     UIImage *logo         = [game shownLogo];
@@ -1617,7 +1618,7 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
     }
     else {
         UILabel *tl  = [[UILabel alloc] init];
-        tl.text      = @"RETRO SONIC";
+        tl.text      = @"ALL RSDK";
         tl.font      = [UIFont systemFontOfSize:24 weight:UIFontWeightBlack];
         tl.textColor = [UIColor whiteColor];
         tl.layer.shadowColor   = [UIColor blackColor].CGColor;
