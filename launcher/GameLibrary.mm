@@ -1838,7 +1838,7 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
 - (void)openMusic;
 @end
 
-typedef NS_ENUM(NSInteger, RLSettingsSection) { RLSetOrder = 0, RLSetLook, RLSetMusic, RLSetAbout, RLSetCount };
+typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook, RLSetMusic, RLSetAbout, RLSetCount };
 
 @interface RLSettingsViewController : UITableViewController
 @property (nonatomic, copy) NSString *docs;
