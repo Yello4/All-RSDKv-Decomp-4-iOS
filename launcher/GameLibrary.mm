@@ -1288,6 +1288,7 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
 @property (nonatomic, weak) RLLibraryViewController *library;
 @property (nonatomic) RLArtKind pendingArt;
 @property (nonatomic, strong) RLCardView *preview;
+@property (nonatomic, strong) UIImageView *bgImage;
 - (instancetype)initWithGame:(RLGame *)game library:(RLLibraryViewController *)library;
 @end
 
@@ -1310,6 +1311,58 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
                                                                              target:self
                                                                              action:@selector(play)];
     self.preview = [[RLCardView alloc] initWithFrame:CGRectMake(0, 0, 320, 180)];
+
+    // Retro look: the game's banner fills the screen under a blue tint, logo top left, "Settings" top right
+    UIView *bg            = [[UIView alloc] init];
+    bg.backgroundColor    = [UIColor colorWithRed:0.07 green:0.25 blue:0.45 alpha:1];
+    self.bgImage          = [[UIImageView alloc] init];
+    self.bgImage.contentMode   = UIViewContentModeScaleAspectFill;
+    self.bgImage.clipsToBounds = YES;
+    self.bgImage.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [bg addSubview:self.bgImage];
+    UIView *tint          = [[UIView alloc] init];
+    tint.backgroundColor  = [UIColor colorWithRed:0.30 green:0.55 blue:0.85 alpha:0.62];
+    tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [bg addSubview:tint];
+    self.tableView.backgroundView = bg;
+    self.tableView.separatorColor = [UIColor colorWithWhite:1 alpha:0.25];
+    self.navigationItem.title     = @"";
+    UINavigationBarAppearance *clear = [[UINavigationBarAppearance alloc] init];
+    [clear configureWithTransparentBackground];
+    self.navigationItem.standardAppearance   = clear;
+    self.navigationItem.scrollEdgeAppearance = clear;
+    self.navigationItem.compactAppearance    = clear;
+}
+
+- (void)viewDidLayoutSubviews
+{
+    [super viewDidLayoutSubviews];
+    UIView *bg = self.tableView.backgroundView;
+    for (UIView *v in bg.subviews)
+        v.frame = bg.bounds;
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    if (indexPath.section == RLSecPreview)
+        return;
+    cell.backgroundColor = [UIColor colorWithRed:0.05 green:0.18 blue:0.38 alpha:0.55];
+    if (![cell.textLabel.textColor isEqual:[UIColor systemRedColor]])
+        cell.textLabel.textColor = [UIColor whiteColor];
+    cell.detailTextLabel.textColor = [UIColor colorWithWhite:1 alpha:0.8];
+    cell.tintColor                 = [UIColor whiteColor];
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section
+{
+    if ([view isKindOfClass:[UITableViewHeaderFooterView class]])
+        ((UITableViewHeaderFooterView *)view).textLabel.textColor = [UIColor whiteColor];
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayFooterView:(UIView *)view forSection:(NSInteger)section
+{
+    if ([view isKindOfClass:[UITableViewHeaderFooterView class]])
+        ((UITableViewHeaderFooterView *)view).textLabel.textColor = [UIColor colorWithWhite:1 alpha:0.85];
 }
 
 - (void)viewWillAppear:(BOOL)animated
@@ -1321,8 +1374,9 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
 
 - (void)refresh
 {
-    self.title = self.game.name;
+    self.title = @"";
     [self.preview showGame:self.game];
+    self.bgImage.image = [self.game art:RLArtBanner];
     [self.tableView reloadData];
     [self.library reloadGames];
 }
@@ -1348,10 +1402,8 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath
 {
-    if (indexPath.section == RLSecPreview) {
-        CGFloat w = MIN(tableView.bounds.size.width - 80, 420);
-        return w * 9.0 / 16.0 + 20;
-    }
+    if (indexPath.section == RLSecPreview)
+        return 120;
     return UITableViewAutomaticDimension;
 }
 
@@ -1398,14 +1450,39 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         cell.backgroundColor  = [UIColor clearColor];
         cell.selectionStyle   = UITableViewCellSelectionStyleNone;
-        CGFloat h             = [self tableView:tableView heightForRowAtIndexPath:indexPath] - 20;
-        CGFloat w             = h * 16.0 / 9.0;
-        self.preview.frame    = CGRectMake(0, 10, w, h);
-        UIView *holder        = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, h + 20)];
-        [holder addSubview:self.preview];
-        holder.center = CGPointMake(cell.contentView.bounds.size.width / 2, (h + 20) / 2);
-        holder.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
-        [cell.contentView addSubview:holder];
+        cell.backgroundView   = [[UIView alloc] init]; // no rounded box behind the header
+        CGFloat W             = cell.contentView.bounds.size.width;
+        UIImage *logo         = [self.game shownLogo];
+        if (logo) {
+            UIImageView *lv      = [[UIImageView alloc] initWithImage:logo];
+            lv.contentMode       = UIViewContentModeScaleAspectFit;
+            lv.frame             = CGRectMake(0, 6, MIN(360, W * 0.55), 108);
+            lv.autoresizingMask  = UIViewAutoresizingFlexibleRightMargin;
+            [cell.contentView addSubview:lv];
+        }
+        else {
+            UILabel *nl          = [[UILabel alloc] initWithFrame:CGRectMake(0, 6, W * 0.55, 108)];
+            nl.text              = self.game.name;
+            nl.numberOfLines     = 2;
+            nl.font              = [UIFont systemFontOfSize:32 weight:UIFontWeightBlack];
+            nl.textColor         = [UIColor whiteColor];
+            nl.adjustsFontSizeToFitWidth = YES;
+            nl.autoresizingMask  = UIViewAutoresizingFlexibleRightMargin;
+            [cell.contentView addSubview:nl];
+        }
+        UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(W - 200, 6, 200, 44)];
+        title.text     = @"Settings";
+        UIFont *heavy  = [UIFont systemFontOfSize:30 weight:UIFontWeightHeavy];
+        UIFontDescriptor *rd = [heavy.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
+        title.font           = rd ? [UIFont fontWithDescriptor:rd size:30] : heavy;
+        title.textColor      = [UIColor whiteColor];
+        title.textAlignment  = NSTextAlignmentRight;
+        title.layer.shadowColor   = [UIColor blackColor].CGColor;
+        title.layer.shadowOpacity = 0.35;
+        title.layer.shadowRadius  = 3;
+        title.layer.shadowOffset  = CGSizeMake(0, 1);
+        title.autoresizingMask    = UIViewAutoresizingFlexibleLeftMargin;
+        [cell.contentView addSubview:title];
         return cell;
     }
 
