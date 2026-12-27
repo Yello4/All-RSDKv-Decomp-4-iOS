@@ -101,7 +101,7 @@ static NSString *RLByteString(long long bytes)
 //   Launcher/background.jpg|png   library background
 //   Launcher/title.png            title logo in the top bar
 //   Launcher/Art/<key>/banner.jpg|png + logo.png   default card art, matched to games by name / engine
-//     keys: retrosonic sonic1 sonic2 soniccd sonic3k nexus forever absolute mania
+//     keys: origins retrosonic sonic1 sonic2 soniccd sonic3k nexus forever absolute mania
 // A game's own banner.png / logo.png (picked in its settings) always wins.
 // ---------------------------------------------------------------------------------------------
 
@@ -148,6 +148,8 @@ static BOOL RLHasWord(NSString *hay, NSString *word)
 static NSString *RLThemeKey(NSString *name, NSString *dataName, NSString *folder, RLEngine engine, BOOL notMania)
 {
     NSString *h = [[NSString stringWithFormat:@"%@ %@ %@", name ?: @"", folder ?: @"", dataName ?: @""] lowercaseString];
+    if ([h containsString:@"origins"])
+        return @"origins";
     if ([h containsString:@"retro sonic"] || [h containsString:@"retro-sonic"] || [h containsString:@"retrosonic"])
         return @"retrosonic";
     if ([h containsString:@"nexus"] || engine == RLEngineV2)
@@ -336,6 +338,10 @@ static UIImage *RLPrepareImage(UIImage *img, RLArtKind kind)
 - (BOOL)hasCustomArt:(RLArtKind)kind;
 - (UIImage *)art:(RLArtKind)kind;
 - (UIImage *)shownLogo;
+// A collection (e.g. Sonic Origins): no Data.rsdk of its own, but several .rsdk packs and/or sub folders that hold one.
+// Each item: @{ @"title": ..., @"pack": file name at the top (or nil), @"dir": sub folder name (or nil) }
+- (NSArray<NSDictionary *> *)collectionItems;
+- (RLGame *)gameForCollectionItem:(NSDictionary *)item error:(NSString **)error;
 - (BOOL)setArt:(UIImage *)image kind:(RLArtKind)kind;
 // Delete Game. A Games/<name> game: removes that whole folder (data, saves, mods, settings, art).
 // The top-level Documents game: removes only its data pack (Data.rsdk / the lone .rsdk / Data folder); its saves,
@@ -549,6 +555,61 @@ static UIImage *RLPrepareImage(UIImage *img, RLArtKind kind)
     if (img)
         self.artCache[@(kind)] = img;
     return img;
+}
+
+- (NSArray<NSDictionary *> *)collectionItems
+{
+    if (self.dataKind != RLDataNone || self.isRoot)
+        return @[];
+    NSMutableArray *items = [NSMutableArray array];
+    NSFileManager *fm     = [NSFileManager defaultManager];
+    NSArray *list = [[fm contentsOfDirectoryAtPath:self.dir error:nil] sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    NSMutableArray *packs = [NSMutableArray array];
+    for (NSString *item in list) {
+        if ([item hasPrefix:@"."])
+            continue;
+        NSString *path = [self.dir stringByAppendingPathComponent:item];
+        if ([item.pathExtension caseInsensitiveCompare:@"rsdk"] == NSOrderedSame && !RLIsDir(path))
+            [packs addObject:item];
+        else if (RLIsDir(path) && ![item.lowercaseString isEqualToString:@"mods"] && ![item.lowercaseString isEqualToString:@"saves"]
+                 && (RLFindNoCase(path, @"Data.rsdk").length || RLFindNoCase(path, @"Data.bin").length))
+            [items addObject:@{ @"title" : item, @"dir" : item }];
+    }
+    if (packs.count >= 2)
+        for (NSString *pk in packs)
+            [items addObject:@{ @"title" : pk.stringByDeletingPathExtension, @"pack" : pk }];
+    return items;
+}
+
+// A top-level pack is moved once into its own sub folder (<name>/Data.rsdk) so it gets its own saves and settings.
+- (RLGame *)gameForCollectionItem:(NSDictionary *)item error:(NSString **)error
+{
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSString *subName = item[@"dir"];
+    if (!subName) {
+        NSString *pack = item[@"pack"];
+        subName        = pack.stringByDeletingPathExtension;
+        NSString *sub  = [self.dir stringByAppendingPathComponent:subName];
+        NSError *err   = nil;
+        if (RLIsDir(sub) && RLFindNoCase(sub, @"Data.rsdk").length) {
+            if (error)
+                *error = [NSString stringWithFormat:@"%@ already has a Data.rsdk. Remove one of them in the Files app.", subName];
+            return nil;
+        }
+        if (![fm createDirectoryAtPath:sub withIntermediateDirectories:YES attributes:nil error:&err]
+            || ![fm moveItemAtPath:[self.dir stringByAppendingPathComponent:pack] toPath:[sub stringByAppendingPathComponent:@"Data.rsdk"] error:&err]) {
+            if (error)
+                *error = err.localizedDescription ?: @"Couldn't set up that game.";
+            return nil;
+        }
+    }
+    RLGame *g = [RLGame gameAt:[self.dir stringByAppendingPathComponent:subName] root:NO];
+    if (![g.json[@"name"] isKindOfClass:[NSString class]])
+        g.name = [NSString stringWithFormat:@"%@ · %@", self.name, subName];
+    // RSDKv3 needs to be told it's running Origins data (Sonic CD)
+    if (g.originsMode < 0 && g.engine == RLEngineV3)
+        [g setOriginsMode:1];
+    return g;
 }
 
 - (NSString *)themeKey
@@ -868,7 +929,13 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
     self.badge.text = badge;
 
     NSMutableArray *bits = [NSMutableArray array];
-    if (game.dataKind == RLDataNone) {
+    NSUInteger collected = game.collectionItems.count;
+    if (collected > 0) {
+        [bits addObject:[NSString stringWithFormat:@"%lu games · tap to pick one", (unsigned long)collected]];
+        self.badge.text            = @"Collection";
+        self.badge.backgroundColor = [UIColor colorWithRed:0.10 green:0.55 blue:0.25 alpha:0.92];
+    }
+    else if (game.dataKind == RLDataNone) {
         [bits addObject:@"No game data yet"];
     }
     else {
@@ -889,7 +956,7 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
         }
     }
     self.subLabel.text = [bits componentsJoinedByString:@" · "];
-    self.alpha         = game.dataKind == RLDataNone ? 0.75 : 1.0;
+    self.alpha         = (game.dataKind == RLDataNone && collected == 0) ? 0.75 : 1.0;
     [self setNeedsLayout];
 }
 
@@ -1828,6 +1895,32 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
 - (void)playGame:(RLGame *)game
 {
     [game refreshData];
+    NSArray<NSDictionary *> *items = game.collectionItems;
+    if (items.count > 0) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:game.name
+                                                                   message:@"Which game?"
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+        __weak RLLibraryViewController *weakSelf = self;
+        for (NSDictionary *item in items) {
+            [a addAction:[UIAlertAction actionWithTitle:item[@"title"]
+                                                  style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *x) {
+                                                    NSString *err = nil;
+                                                    RLGame *sub   = [game gameForCollectionItem:item error:&err];
+                                                    if (!sub) {
+                                                        [weakSelf alert:@"Couldn't open that game" text:err ?: @"" actions:@[]];
+                                                        return;
+                                                    }
+                                                    [game markPlayed];
+                                                    [weakSelf playGame:sub];
+                                                }]];
+        }
+        [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+        a.popoverPresentationController.sourceView = self.view;
+        a.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
+        [self presentViewController:a animated:YES completion:nil];
+        return;
+    }
     if (game.dataKind == RLDataNone) {
         [self alert:[NSString stringWithFormat:@"%@ has no game data", game.name]
                text:[NSString stringWithFormat:@"Copy Data.rsdk (or a Data folder) from your own copy of the game into:\n\n%@", game.relativeDir]
