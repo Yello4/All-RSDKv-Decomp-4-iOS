@@ -97,6 +97,78 @@ static NSString *RLByteString(long long bytes)
 }
 
 // ---------------------------------------------------------------------------------------------
+// Retro theme: optional art from Documents/Launcher (nothing from SEGA is bundled in the app)
+//   Launcher/background.jpg|png   library background
+//   Launcher/title.png            title logo in the top bar
+//   Launcher/Art/<key>/banner.jpg|png + logo.png   default card art, matched to games by name / engine
+//     keys: sonic1 sonic2 soniccd sonic3k nexus forever absolute mania origins (origins/logo.png = Origins badge)
+// A game's own banner.png / logo.png (picked in its settings) always wins.
+// ---------------------------------------------------------------------------------------------
+
+static NSString *RLDocsDir = nil;
+
+static NSString *RLLauncherFile(NSString *sub, NSArray<NSString *> *names)
+{
+    if (!RLDocsDir.length)
+        return nil;
+    NSString *dir = [RLDocsDir stringByAppendingPathComponent:@"Launcher"];
+    if (sub.length)
+        dir = [dir stringByAppendingPathComponent:sub];
+    for (NSString *n in names) {
+        NSString *found = RLFindNoCase(dir, n);
+        if (found.length)
+            return [dir stringByAppendingPathComponent:found];
+    }
+    return nil;
+}
+
+static UIImage *RLLauncherImage(NSString *sub, NSString *base)
+{
+    static NSMutableDictionary<NSString *, id> *cache = nil;
+    if (!cache)
+        cache = [NSMutableDictionary dictionary];
+    NSString *key = [NSString stringWithFormat:@"%@/%@", sub ?: @"", base];
+    id hit        = cache[key];
+    if (hit)
+        return hit == [NSNull null] ? nil : hit;
+    NSArray *names = @[ [base stringByAppendingString:@".png"], [base stringByAppendingString:@".jpg"], [base stringByAppendingString:@".jpeg"] ];
+    NSString *path = RLLauncherFile(sub, names);
+    UIImage *img   = path ? [UIImage imageWithContentsOfFile:path] : nil;
+    cache[key]     = img ?: (id)[NSNull null];
+    return img;
+}
+
+static BOOL RLHasWord(NSString *hay, NSString *word)
+{
+    NSString *pattern = [NSString stringWithFormat:@"(^|[^a-z0-9])%@($|[^a-z0-9])", word];
+    return [hay rangeOfString:pattern options:NSRegularExpressionSearch].location != NSNotFound;
+}
+
+// Which theme art a game gets when it has none of its own
+static NSString *RLThemeKey(NSString *name, NSString *dataName, NSString *folder, RLEngine engine, BOOL notMania)
+{
+    NSString *h = [[NSString stringWithFormat:@"%@ %@ %@", name ?: @"", folder ?: @"", dataName ?: @""] lowercaseString];
+    if ([h containsString:@"nexus"] || engine == RLEngineV2)
+        return @"nexus";
+    if ([h containsString:@"forever"])
+        return @"forever";
+    if ([h containsString:@"absolute"])
+        return @"absolute";
+    if ([h containsString:@"mania"] || ((engine == RLEngineV5 || engine == RLEngineV5U) && !notMania))
+        return @"mania";
+    if (RLHasWord(h, @"cd") || [h containsString:@"soniccd"] || engine == RLEngineV3)
+        return @"soniccd";
+    if ([h containsString:@"knuckles"] || [h containsString:@"s3k"] || [h containsString:@"s3&k"] || RLHasWord(h, @"3")
+        || [h containsString:@"sonic3"] || [h containsString:@"sonic 3"])
+        return @"sonic3k";
+    if (RLHasWord(h, @"2") || [h containsString:@"sonic2"] || RLHasWord(h, @"s2"))
+        return @"sonic2";
+    if (engine == RLEngineV4 || engine == RLEngineV4Plus || [h containsString:@"sonic"])
+        return @"sonic1";
+    return nil;
+}
+
+// ---------------------------------------------------------------------------------------------
 // generated default art
 // ---------------------------------------------------------------------------------------------
 
@@ -261,6 +333,7 @@ static UIImage *RLPrepareImage(UIImage *img, RLArtKind kind)
 - (std::vector<IOSMod>)mods;
 - (BOOL)hasCustomArt:(RLArtKind)kind;
 - (UIImage *)art:(RLArtKind)kind;
+- (UIImage *)shownLogo;
 - (BOOL)setArt:(UIImage *)image kind:(RLArtKind)kind;
 // Delete Game. A Games/<name> game: removes that whole folder (data, saves, mods, settings, art).
 // The top-level Documents game: removes only its data pack (Data.rsdk / the lone .rsdk / Data folder); its saves,
@@ -465,6 +538,8 @@ static UIImage *RLPrepareImage(UIImage *img, RLArtKind kind)
         return img;
     if ([self hasCustomArt:kind])
         img = [UIImage imageWithContentsOfFile:[self artPath:kind]];
+    if (!img && kind != RLArtIcon)
+        img = [self themeArt:kind];
     if (!img && kind == RLArtIcon)
         img = RLDefaultIcon(self.name, self.name);
     if (!img && kind == RLArtBanner)
@@ -472,6 +547,27 @@ static UIImage *RLPrepareImage(UIImage *img, RLArtKind kind)
     if (img)
         self.artCache[@(kind)] = img;
     return img;
+}
+
+- (NSString *)themeKey
+{
+    return RLThemeKey(self.name, self.dataName, self.folderName, self.engine, self.detected.notMania);
+}
+
+- (UIImage *)themeArt:(RLArtKind)kind
+{
+    NSString *key = self.themeKey;
+    if (!key)
+        return nil;
+    return RLLauncherImage([@"Art" stringByAppendingPathComponent:key], kind == RLArtLogo ? @"logo" : @"banner");
+}
+
+// a logo to show: the game's own, else the theme's
+- (UIImage *)shownLogo
+{
+    if ([self hasCustomArt:RLArtLogo])
+        return [self art:RLArtLogo];
+    return [self themeArt:RLArtLogo];
 }
 
 - (BOOL)setArt:(UIImage *)image kind:(RLArtKind)kind
@@ -589,6 +685,9 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *subLabel;
 @property (nonatomic, strong) UILabel *badge;
+@property (nonatomic, strong) UIImageView *originsView;
+@property (nonatomic, strong) UIImageView *chevronView;
+@property (nonatomic) BOOL compactRow; // library rows: wide banner, logo left, chevron right
 - (void)showGame:(RLGame *)game;
 @end
 
@@ -610,6 +709,20 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
         _shade.colors = @[ (id)[UIColor colorWithWhite:0 alpha:0].CGColor, (id)[UIColor colorWithWhite:0 alpha:0.85].CGColor ];
         _shade.locations = @[ @0.35, @1.0 ];
         [self.layer addSublayer:_shade];
+
+        _originsView             = [[UIImageView alloc] init];
+        _originsView.contentMode = UIViewContentModeScaleAspectFit;
+        _originsView.hidden      = YES;
+        [self addSubview:_originsView];
+
+        UIImageSymbolConfiguration *cc = [UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightHeavy];
+        _chevronView                   = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:cc]];
+        _chevronView.tintColor         = [UIColor blackColor];
+        _chevronView.backgroundColor   = [UIColor colorWithWhite:1 alpha:0.92];
+        _chevronView.contentMode       = UIViewContentModeCenter;
+        _chevronView.layer.masksToBounds = YES;
+        _chevronView.hidden            = YES;
+        [self addSubview:_chevronView];
 
         _logoView             = [[UIImageView alloc] init];
         _logoView.contentMode = UIViewContentModeScaleAspectFit;
@@ -668,6 +781,11 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
     self.shade.frame = b;
     [CATransaction commit];
 
+    if (self.compactRow) {
+        [self layoutRow];
+        return;
+    }
+    self.chevronView.hidden = YES;
     CGFloat pad      = 12;
     CGFloat icon     = MIN(48, b.size.height * 0.28);
     self.iconView.frame = CGRectMake(pad, b.size.height - pad - icon, icon, icon);
@@ -685,10 +803,50 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
     self.badge.frame = CGRectMake(10, 9, ceil(bs.width) + 14, 20);
 }
 
+// Library row: the banner fills the row, the logo sits on the left over a soft fade, a round chevron on the right
+- (void)layoutRow
+{
+    CGRect b = self.bounds;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.shade.frame      = b;
+    self.shade.startPoint = CGPointMake(0, 0.5);
+    self.shade.endPoint   = CGPointMake(1, 0.5);
+    self.shade.colors     = @[ (id)[UIColor colorWithWhite:0 alpha:0.7].CGColor, (id)[UIColor colorWithWhite:0 alpha:0].CGColor ];
+    self.shade.locations  = @[ @0.0, @0.55 ];
+    [CATransaction commit];
+
+    CGFloat h    = b.size.height;
+    CGFloat pad  = MAX(10, h * 0.1);
+    CGFloat chev = MIN(40, h * 0.34);
+    self.chevronView.hidden             = NO;
+    self.chevronView.frame              = CGRectMake(b.size.width - pad - chev, (h - chev) / 2, chev, chev);
+    self.chevronView.layer.cornerRadius = chev / 2;
+
+    self.iconView.hidden  = YES;
+    self.nameLabel.hidden = YES;
+    CGRect area = CGRectMake(pad, pad + 16, b.size.width * 0.4, h - pad * 2 - 34);
+    self.logoView.frame = area;
+    self.bigTitle.frame = area;
+    self.bigTitle.textAlignment = NSTextAlignmentLeft;
+    self.logoView.contentMode   = UIViewContentModeScaleAspectFit;
+    self.subLabel.frame = CGRectMake(pad, h - pad - 16, b.size.width * 0.6, 16);
+
+    CGSize bs        = [self.badge.text ?: @"" sizeWithAttributes:@{ NSFontAttributeName : self.badge.font }];
+    self.badge.frame = CGRectMake(pad, pad - 2, ceil(bs.width) + 14, 18);
+    CGFloat ow       = MIN(90, b.size.width * 0.16);
+    self.originsView.frame = CGRectMake(CGRectGetMinX(self.chevronView.frame) - ow - 10, pad - 4, ow, ow * 0.5);
+}
+
 - (void)showGame:(RLGame *)game
 {
     self.bannerView.image = [game art:RLArtBanner];
-    UIImage *logo         = [game hasCustomArt:RLArtLogo] ? [game art:RLArtLogo] : nil;
+    UIImage *originsLogo  = game.originsEffective > 0 ? RLLauncherImage(@"Art/origins", @"logo") : nil;
+    self.originsView.image  = originsLogo;
+    self.originsView.hidden = originsLogo == nil;
+    self.iconView.hidden    = self.compactRow;
+    self.nameLabel.hidden   = self.compactRow;
+    UIImage *logo         = [game shownLogo];
     self.logoView.image   = logo;
     self.logoView.hidden  = logo == nil;
     self.bigTitle.hidden  = logo != nil;
@@ -753,6 +911,7 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
 {
     if ((self = [super initWithFrame:frame])) {
         _card = [[RLCardView alloc] initWithFrame:self.contentView.bounds];
+        _card.compactRow = YES;
         _card.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [self.contentView addSubview:_card];
 
@@ -778,7 +937,11 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
 - (void)layoutSubviews
 {
     [super layoutSubviews];
-    self.moreButton.frame = CGRectMake(self.contentView.bounds.size.width - 44, 0, 44, 40);
+    CGRect cb = self.contentView.bounds;
+    // sits just left of the round chevron
+    CGFloat chev = MIN(40, cb.size.height * 0.34);
+    CGFloat pad  = MAX(10, cb.size.height * 0.1);
+    self.moreButton.frame = CGRectMake(cb.size.width - pad - chev - 46, (cb.size.height - 40) / 2, 40, 40);
     self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:14].CGPath;
 }
 
@@ -1429,12 +1592,47 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
 - (void)viewDidLoad
 {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithRed:0.05 green:0.06 blue:0.09 alpha:1];
+    self.view.backgroundColor = [UIColor colorWithRed:0.96 green:0.93 blue:0.86 alpha:1]; // classic cream
+
+    UIImage *bg = RLLauncherImage(nil, @"background");
+    if (bg) {
+        UIImageView *bgView     = [[UIImageView alloc] initWithFrame:self.view.bounds];
+        bgView.image            = bg;
+        bgView.contentMode      = UIViewContentModeScaleAspectFill;
+        bgView.clipsToBounds    = YES;
+        bgView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view addSubview:bgView];
+    }
+    UIView *dim          = [[UIView alloc] initWithFrame:self.view.bounds];
+    dim.backgroundColor  = [UIColor colorWithWhite:0 alpha:bg ? 0.35 : 0.0];
+    dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:dim];
+
+    UIImage *title = RLLauncherImage(nil, @"title");
+    if (title) {
+        UIImageView *tv = [[UIImageView alloc] initWithImage:title];
+        tv.contentMode  = UIViewContentModeScaleAspectFit;
+        tv.frame        = CGRectMake(0, 0, 220, 36);
+        self.navigationItem.titleView = tv;
+    }
+    else {
+        UILabel *tl  = [[UILabel alloc] init];
+        tl.text      = @"RETRO SONIC";
+        tl.font      = [UIFont systemFontOfSize:24 weight:UIFontWeightBlack];
+        tl.textColor = [UIColor whiteColor];
+        tl.layer.shadowColor   = [UIColor blackColor].CGColor;
+        tl.layer.shadowOpacity = 0.6;
+        tl.layer.shadowRadius  = 3;
+        tl.layer.shadowOffset  = CGSizeMake(0, 1);
+        [tl sizeToFit];
+        self.navigationItem.titleView = tl;
+    }
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
 
     self.layout                         = [[UICollectionViewFlowLayout alloc] init];
-    self.layout.minimumInteritemSpacing = 16;
-    self.layout.minimumLineSpacing      = 18;
-    self.layout.sectionInset            = UIEdgeInsetsMake(12, 20, 24, 20);
+    self.layout.minimumInteritemSpacing = 14;
+    self.layout.minimumLineSpacing      = 14;
+    self.layout.sectionInset            = UIEdgeInsetsMake(10, 24, 24, 24);
 
     self.collection                  = [[UICollectionView alloc] initWithFrame:self.view.bounds collectionViewLayout:self.layout];
     self.collection.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -1448,7 +1646,9 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
     self.emptyLabel               = [[UILabel alloc] init];
     self.emptyLabel.numberOfLines = 0;
     self.emptyLabel.textAlignment = NSTextAlignmentCenter;
-    self.emptyLabel.textColor     = [UIColor colorWithWhite:1 alpha:0.75];
+    self.emptyLabel.textColor     = [UIColor whiteColor];
+    self.emptyLabel.shadowColor   = [UIColor colorWithWhite:0 alpha:0.7];
+    self.emptyLabel.shadowOffset  = CGSizeMake(0, 1);
     self.emptyLabel.font          = [UIFont systemFontOfSize:16];
     self.emptyLabel.text = @"No games yet.\n\nTap + and import a game's data file from Files: Data.bin (RSDKv2) or Data.rsdk "
                            @"(Sonic CD, Sonic 1/2, fan games, Sonic Mania). The engine is picked for you.\n\n"
@@ -1456,18 +1656,12 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
                            @"No game data comes with the app: use files from games you own.";
     self.collection.backgroundView = self.emptyLabel;
 
-    UIBarButtonItem *add  = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(addGame)];
-    UIBarButtonItem *ref  = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(reloadGames)];
-    self.navigationItem.rightBarButtonItems = @[ add, ref ];
-    UIBarButtonItem *help = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"questionmark.circle"]
-                                                             style:UIBarButtonItemStylePlain
-                                                            target:self
-                                                            action:@selector(showHelp)];
-    UIBarButtonItem *music = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"music.note"]
-                                                              style:UIBarButtonItemStylePlain
-                                                             target:self
-                                                             action:@selector(openMusic)];
-    self.navigationItem.leftBarButtonItems = @[ help, music ];
+    // round black buttons: + (add game), gear (help & folders), music
+    UIBarButtonItem *add   = [self roundButton:@"plus" action:@selector(addGame) label:@"Add game"];
+    UIBarButtonItem *gear  = [self roundButton:@"gearshape.fill" action:@selector(showHelp) label:@"Help"];
+    UIBarButtonItem *music = [self roundButton:@"music.note" action:@selector(openMusic) label:@"Music"];
+    self.navigationItem.rightBarButtonItems = @[ add ];
+    self.navigationItem.leftBarButtonItems  = @[ gear, music ];
 
     // coming back from the Files app picks up new games and mods
     [[NSNotificationCenter defaultCenter] addObserver:self
@@ -1475,6 +1669,22 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
                                                  name:UIApplicationDidBecomeActiveNotification
                                                object:nil];
     [self reloadGames];
+}
+
+- (UIBarButtonItem *)roundButton:(NSString *)symbol action:(SEL)action label:(NSString *)label
+{
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightBold];
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setImage:[UIImage systemImageNamed:symbol withConfiguration:cfg] forState:UIControlStateNormal];
+    b.tintColor           = [UIColor whiteColor];
+    b.backgroundColor     = [UIColor colorWithWhite:0.05 alpha:0.9];
+    b.frame               = CGRectMake(0, 0, 34, 34);
+    b.layer.cornerRadius  = 17;
+    b.accessibilityLabel  = label;
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    [b.widthAnchor constraintEqualToConstant:34].active  = YES;
+    [b.heightAnchor constraintEqualToConstant:34].active = YES;
+    return [[UIBarButtonItem alloc] initWithCustomView:b];
 }
 
 - (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
@@ -1492,9 +1702,10 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
     CGFloat width     = self.view.bounds.size.width - safe.left - safe.right - self.layout.sectionInset.left - self.layout.sectionInset.right;
     if (width <= 0)
         return;
-    NSInteger cols = MAX(1, (NSInteger)floor((width + self.layout.minimumInteritemSpacing) / (280 + self.layout.minimumInteritemSpacing)));
+    // wide banner rows (about 3.1 : 1, like the card art); two columns only on very wide screens
+    NSInteger cols = width > 1100 ? 2 : 1;
     CGFloat itemW  = floor((width - self.layout.minimumInteritemSpacing * (cols - 1)) / cols);
-    CGSize size    = CGSizeMake(itemW, floor(itemW * 9.0 / 16.0));
+    CGSize size    = CGSizeMake(itemW, MIN(124, MAX(88, floor(itemW / 3.1))));
     if (!CGSizeEqualToSize(size, self.layout.itemSize)) {
         self.layout.itemSize = size;
         [self.layout invalidateLayout];
@@ -1855,10 +2066,17 @@ bool iOS_RunGameLibrary(const std::string &docs, IOSGameChoice *choice)
         return false;
 
     @autoreleasepool {
+        RLDocsDir                        = RLNS(docs);
         RLLibraryViewController *library = [[RLLibraryViewController alloc] initWithDocs:RLNS(docs)];
         RLNavigationController *nav      = [[RLNavigationController alloc] initWithRootViewController:library];
-        nav.navigationBar.prefersLargeTitles = YES;
+        nav.navigationBar.prefersLargeTitles = NO;
         nav.navigationBar.barStyle           = UIBarStyleBlack;
+        // see-through top bar over the background art; inner screens keep a normal bar
+        UINavigationBarAppearance *clear = [[UINavigationBarAppearance alloc] init];
+        [clear configureWithTransparentBackground];
+        library.navigationItem.standardAppearance   = clear;
+        library.navigationItem.scrollEdgeAppearance = clear;
+        library.navigationItem.compactAppearance    = clear;
 
         UIWindow *window                  = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
         window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
