@@ -24,6 +24,7 @@
 #include "AllRSDK.h"
 #include "Library.hpp"
 #include "LauncherMusic.h"
+#include "MTCArt.h"
 
 #ifndef RSDK_IOS_PORT_VERSION
 #define RSDK_IOS_PORT_VERSION "dev"
@@ -591,6 +592,44 @@ RLDataInfo RL_DetectData(const std::string &gameDir)
 }
 
 // ---------------------------------------------------------------------------------------------
+// Built-in Mania Touch Controls (RSDKv5 / RSDKv5U): the mod's code is compiled into those engines; this writes its
+// mod folder (mod.ini + sprites) into the game's mods/ so the engine's mod loader picks it up. Files already there
+// are kept, so the original mod's art can be dropped in. Returns true when the folder was made just now.
+// ---------------------------------------------------------------------------------------------
+static const char *kTouchModFolder = "ManiaTouchControls";
+
+static void WriteBytesIfMissing(const std::string &path, const void *data, size_t size)
+{
+    if (FileSize(path) > 0)
+        return;
+    FILE *f = fopen(path.c_str(), "wb");
+    if (!f)
+        return;
+    fwrite(data, 1, size, f);
+    fclose(f);
+}
+
+static bool InstallBuiltinTouchMod(const std::string &modsDir)
+{
+    std::string dir = modsDir + "/" + kTouchModFolder;
+    bool fresh      = !IsDir(dir);
+    MakeDir(dir + "/Data/Sprites/Global");
+    if (iOS_FindNoCase(dir, "mod.ini").empty()) {
+        const char *ini = "Name=Mania Touch Controls\n"
+                          "Description=On-screen touch controls for Sonic Mania (mod by Ducky / RSDKModding, built into All RSDK)\n"
+                          "Author=Ducky (RSDKModding)\n"
+                          "Version=1.0.0\n"
+                          "TargetVersion=5\n"
+                          "ModID=ManiaTouchControls\n"
+                          "LogicFile=ManiaTouchControls\n";
+        WriteBytesIfMissing(dir + "/mod.ini", ini, strlen(ini));
+    }
+    WriteBytesIfMissing(dir + "/Data/Sprites/Global/TouchControls.gif", kMTCArtGif, sizeof(kMTCArtGif));
+    WriteBytesIfMissing(dir + "/Data/Sprites/Global/TouchControls.bin", kMTCArtBin, sizeof(kMTCArtBin));
+    return fresh;
+}
+
+// ---------------------------------------------------------------------------------------------
 
 static void WriteHelpFile(const std::string &docs)
 {
@@ -626,7 +665,12 @@ static void WriteHelpFile(const std::string &docs)
     fprintf(f, "  A mod is a folder with mod.ini next to its Data folder: Games/<game>/mods/<Mod>/mod.ini + Data/...\n");
     fprintf(f, "  Text-script mods (TxtScripts=true) also need the decompiled Scripts folder in the game folder\n");
     fprintf(f, "  (Scripts/Global/... from RSDKModding/RSDKv3- or RSDKv4-Script-Decompilation).\n");
-    fprintf(f, "  Every start writes mods/modlog.txt. Sonic Mania code mods (.dll/.so) can't run on iOS; data mods can.\n\n");
+    fprintf(f, "  Every start writes mods/modlog.txt. Sonic Mania code mods (.dll/.so) can't run on iOS; data mods can.\n");
+    fprintf(f, "  Exception: Mania Touch Controls (by Ducky / RSDKModding) is built into the RSDKv5 / RSDKv5U engines. Its\n");
+    fprintf(f, "  folder mods/ManiaTouchControls is added (switched on) the first time a Mania game starts. The app draws its\n");
+    fprintf(f, "  own button art; to use the mod's original art, copy its Data/Sprites/Global/TouchControls.bin and .gif\n");
+    fprintf(f, "  into mods/ManiaTouchControls/Data/Sprites/Global/ (replace the files there).\n");
+    fprintf(f, "  RSDKv2 (Sonic Nexus) has simple built-in controls: d-pad left, jump right, START top right.\n\n");
     fprintf(f, "DELETING A GAME\n");
     fprintf(f, "  Long-press a game (or ... > Delete Game) and confirm. Deletes the whole Games/<name> folder: data, saves,\n");
     fprintf(f, "  mods, settings and art. It can't be undone.\n\n");
@@ -718,7 +762,15 @@ int main(int argc, char *argv[])
 
     // keep new mod folders listed (in this engine's modconfig.ini format) so the engine and the library agree
     std::string modsDir = g_root + "/mods";
+    bool v5Engine       = choice.engine == RLEngineV5 || choice.engine == RLEngineV5U;
+    bool freshTouchMod  = v5Engine && InstallBuiltinTouchMod(modsDir);
     std::vector<IOSMod> mods = iOS_ScanMods(modsDir);
+    if (freshTouchMod) { // on by default the first time; switch it off in ... > Mods like any mod
+        for (auto &m : mods)
+            if (m.folder == kTouchModFolder)
+                m.active = true;
+        AllRSDK_Log("[launcher] added the built-in Mania Touch Controls mod (mods/%s)", kTouchModFolder);
+    }
     if (!mods.empty())
         iOS_SaveModConfig(modsDir, mods, choice.engine);
     for (auto &m : mods)

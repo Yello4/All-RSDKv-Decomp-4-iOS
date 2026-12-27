@@ -1151,7 +1151,7 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
                                                 @"folder from Files. Changes apply when you tap Play.",
                                                 self.game.name, where];
     if (self.game.engine == RLEngineV5 || self.game.engine == RLEngineV5U)
-        text = [text stringByAppendingString:@"\n\nSonic Mania mods with code (.dll/.so) can't run on iOS; data-only mods work."];
+        text = [text stringByAppendingString:@"\n\nSonic Mania mods with code (.dll/.so) can't run on iOS; data-only mods work. Mania Touch Controls is built in (on by default)."];
     if (scriptsMissing)
         text = [text stringByAppendingString:@"\n\nA mod you turned on uses scripts: put the Scripts folder from the RSDK Script "
                                              @"Decompilation for this engine (RSDKv3- or RSDKv4-Script-Decompilation) in this game's folder (next to Data.rsdk, with Global inside), or that mod won't work."];
@@ -2198,8 +2198,12 @@ bool iOS_RunGameLibrary(const std::string &docs, IOSGameChoice *choice)
 
         if (nav.presentedViewController)
             [nav dismissViewControllerAnimated:NO completion:nil];
-        window.hidden             = YES;
-        window.rootViewController = nil;
+        // the library window must not sit over the engine's SDL window: hide it, drop it below normal level and stop
+        // it from taking touches (the engine's window becomes key when SDL shows it)
+        window.userInteractionEnabled = NO;
+        window.hidden                 = YES;
+        window.windowLevel            = UIWindowLevelNormal - 1;
+        window.rootViewController     = nil;
     }
     return true;
 }

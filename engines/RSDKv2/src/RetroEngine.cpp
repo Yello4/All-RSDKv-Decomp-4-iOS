@@ -44,6 +44,12 @@ bool processEvents() {
             case SDL_CONTROLLERDEVICEADDED: controllerInit(Engine.sdlEvents.cdevice.which); break;
             case SDL_CONTROLLERDEVICEREMOVED: controllerClose(Engine.sdlEvents.cdevice.which); break;
             case SDL_APP_TERMINATING: Engine.GameMode = ENGINE_EXITGAME; break;
+#if RETRO_PLATFORM == RETRO_iOS
+            // All-RSDK iOS: on-screen controls read the fingers (see ios/glue.cpp)
+            case SDL_FINGERMOTION:
+            case SDL_FINGERDOWN:
+            case SDL_FINGERUP: V2Touch_HandleEvent(&Engine.sdlEvents); break;
+#endif
 #endif
             case SDL_KEYDOWN:
                 switch (Engine.sdlEvents.key.keysym.sym) {
