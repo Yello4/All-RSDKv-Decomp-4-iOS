@@ -1,3 +1,5 @@
+**New in ios-v1.1.0 – Retro Sonic look:** the library is now wide banner rows with the game's logo on the left and a round arrow on the right, round black + / gear / music buttons and a see-through top bar. **Sonic Origins** gets its own card: put all its `.rsdk` files in one `Games/Sonic Origins` folder, tap the card and pick a game (each gets its own sub folder, saves and settings). Optional theme art (background, banners, logos) is read from `Launcher/background.jpg` and `Launcher/Art/<game>/banner.jpg + logo.png` in Files – none is bundled.
+
 Unsigned iOS build of **All RSDK**: one game library with every Retro Engine decompilation inside one app. **No game data, mods, scripts, videos or music included.**
 
 **Engines in this build:** RSDKv2 (Sonic Nexus 2008 demo, `Data.bin`) · RSDKv3 (Sonic CD) · RSDKv4 (Sonic 1/2) · RSDKv4+ (v4 fan games) · RSDKv5 + Sonic Mania · RSDKv5U + Sonic Mania
