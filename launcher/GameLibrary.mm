@@ -708,6 +708,43 @@ static UIImage *RLPrepareImage(UIImage *img, RLArtKind kind)
 
 @end
 
+// ---------------------------------------------------------------------------------------------
+// library settings: Documents/Launcher/library.json
+//   {"sort": "recent" | "name" | "custom", "order": ["<folder>", ...], "badges": true}
+// ---------------------------------------------------------------------------------------------
+
+static NSString *const RLRootKey = @"@top-level";
+
+static NSString *RLPrefsPath(NSString *docs) { return [[docs stringByAppendingPathComponent:@"Launcher"] stringByAppendingPathComponent:@"library.json"]; }
+
+static NSMutableDictionary *RLLoadPrefs(NSString *docs)
+{
+    NSData *data = [NSData dataWithContentsOfFile:RLPrefsPath(docs)];
+    id obj       = data ? [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil] : nil;
+    return [obj isKindOfClass:[NSMutableDictionary class]] ? obj : [NSMutableDictionary dictionary];
+}
+
+static void RLSavePrefs(NSString *docs, NSDictionary *prefs)
+{
+    [[NSFileManager defaultManager] createDirectoryAtPath:[docs stringByAppendingPathComponent:@"Launcher"] withIntermediateDirectories:YES attributes:nil error:nil];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:prefs options:NSJSONWritingPrettyPrinted error:nil];
+    [data writeToFile:RLPrefsPath(docs) atomically:YES];
+}
+
+static NSString *RLSortMode(NSString *docs)
+{
+    id v = RLLoadPrefs(docs)[@"sort"];
+    return [v isKindOfClass:[NSString class]] && ([v isEqualToString:@"name"] || [v isEqualToString:@"custom"]) ? v : @"recent";
+}
+
+static BOOL RLShowBadges(void)
+{
+    if (!RLDocsDir.length)
+        return YES;
+    id v = RLLoadPrefs(RLDocsDir)[@"badges"];
+    return [v isKindOfClass:[NSNumber class]] ? [v boolValue] : YES;
+}
+
 // Every game: Documents/Games/* folders plus the top-level Documents game when it has data
 static NSArray<RLGame *> *RLScanGames(NSString *docs)
 {
@@ -727,8 +764,18 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
             [games addObject:[RLGame gameAt:path root:NO]];
     }
 
+    NSString *mode = RLSortMode(docs);
+    NSArray *order = RLLoadPrefs(docs)[@"order"];
+    if (![order isKindOfClass:[NSArray class]])
+        order = @[];
     [games sortUsingComparator:^NSComparisonResult(RLGame *a, RLGame *b) {
-        if (a.lastPlayed != b.lastPlayed)
+        if ([mode isEqualToString:@"custom"]) {
+            NSUInteger ia = [order indexOfObject:a.isRoot ? RLRootKey : a.folderName];
+            NSUInteger ib = [order indexOfObject:b.isRoot ? RLRootKey : b.folderName];
+            if (ia != ib) // games not in the list yet go last
+                return ia < ib ? NSOrderedAscending : NSOrderedDescending;
+        }
+        else if ([mode isEqualToString:@"recent"] && a.lastPlayed != b.lastPlayed)
             return a.lastPlayed > b.lastPlayed ? NSOrderedAscending : NSOrderedDescending;
         return [a.name localizedCaseInsensitiveCompare:b.name];
     }];
@@ -927,6 +974,7 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
     if (game.detected.notMania)
         badge = [badge stringByAppendingString:@" · not Mania!"];
     self.badge.text = badge;
+    self.badge.hidden = !RLShowBadges();
 
     NSMutableArray *bits = [NSMutableArray array];
     NSUInteger collected = game.collectionItems.count;
@@ -1634,6 +1682,202 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
 @end
 
 // ---------------------------------------------------------------------------------------------
+// Arrange games: drag to set a custom order
+// ---------------------------------------------------------------------------------------------
+
+@interface RLArrangeViewController : UITableViewController
+@property (nonatomic, copy) NSString *docs;
+@property (nonatomic, strong) NSMutableArray<RLGame *> *games;
+@end
+
+@implementation RLArrangeViewController
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.title   = @"Arrange Games";
+    self.games   = [RLScanGames(self.docs) mutableCopy];
+    self.editing = YES;
+    self.tableView.allowsSelectionDuringEditing = NO;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return (NSInteger)self.games.count; }
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
+{
+    return @"Drag the handles to put your games in the order you want. The library switches to Custom order.";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"g"];
+    if (!cell)
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"g"];
+    RLGame *g                       = self.games[(NSUInteger)indexPath.row];
+    cell.textLabel.text             = g.name;
+    cell.imageView.image            = [g art:RLArtIcon];
+    cell.imageView.layer.cornerRadius = 6;
+    cell.imageView.clipsToBounds    = YES;
+    return cell;
+}
+
+- (BOOL)tableView:(UITableView *)tableView canMoveRowAtIndexPath:(NSIndexPath *)indexPath { return YES; }
+- (UITableViewCellEditingStyle)tableView:(UITableView *)tableView editingStyleForRowAtIndexPath:(NSIndexPath *)indexPath { return UITableViewCellEditingStyleNone; }
+- (BOOL)tableView:(UITableView *)tableView shouldIndentWhileEditingRowAtIndexPath:(NSIndexPath *)indexPath { return NO; }
+
+- (void)tableView:(UITableView *)tableView moveRowAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to
+{
+    RLGame *g = self.games[(NSUInteger)from.row];
+    [self.games removeObjectAtIndex:(NSUInteger)from.row];
+    [self.games insertObject:g atIndex:(NSUInteger)to.row];
+    NSMutableArray *order = [NSMutableArray array];
+    for (RLGame *x in self.games)
+        [order addObject:x.isRoot ? RLRootKey : x.folderName];
+    NSMutableDictionary *prefs = RLLoadPrefs(self.docs);
+    prefs[@"order"]            = order;
+    prefs[@"sort"]             = @"custom";
+    RLSavePrefs(self.docs, prefs);
+}
+
+@end
+
+// ---------------------------------------------------------------------------------------------
+// Settings (gear button)
+// ---------------------------------------------------------------------------------------------
+
+@interface RLLibraryViewController (Settings)
+- (void)showHelp;
+- (void)openMusic;
+@end
+
+typedef NS_ENUM(NSInteger, RLSettingsSection) { RLSetOrder = 0, RLSetLook, RLSetMusic, RLSetAbout, RLSetCount };
+
+@interface RLSettingsViewController : UITableViewController
+@property (nonatomic, copy) NSString *docs;
+@property (nonatomic, weak) RLLibraryViewController *library;
+@end
+
+@implementation RLSettingsViewController
+
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    self.title = @"Settings";
+}
+
+- (void)viewWillAppear:(BOOL)animated
+{
+    [super viewWillAppear:animated];
+    [self.tableView reloadData];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return RLSetCount; }
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
+{
+    switch (section) {
+        case RLSetOrder: return 4;
+        case RLSetLook: return 1;
+        case RLSetMusic: return 1;
+        default: return 2;
+    }
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
+{
+    switch (section) {
+        case RLSetOrder: return @"Game Order";
+        case RLSetLook: return @"Look";
+        case RLSetMusic: return @"Music";
+        default: return @"About";
+    }
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
+{
+    if (section == RLSetLook)
+        return @"Theme art: put background.jpg and Art/<game>/banner.jpg + logo.png in All RSDK > Launcher. Close and reopen the app to load new art.";
+    return nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    NSString *mode        = RLSortMode(self.docs);
+    if (indexPath.section == RLSetOrder) {
+        NSArray *titles = @[ @"Recently Played", @"Name (A to Z)", @"Custom Order" ];
+        NSArray *keys   = @[ @"recent", @"name", @"custom" ];
+        if (indexPath.row < 3) {
+            cell.textLabel.text = titles[(NSUInteger)indexPath.row];
+            cell.accessoryType  = [mode isEqualToString:keys[(NSUInteger)indexPath.row]] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        }
+        else {
+            cell.textLabel.text = @"Arrange Games…";
+            cell.imageView.image = [UIImage systemImageNamed:@"arrow.up.arrow.down"];
+            cell.accessoryType  = UITableViewCellAccessoryDisclosureIndicator;
+        }
+    }
+    else if (indexPath.section == RLSetLook) {
+        cell.textLabel.text       = @"Show Engine Badges";
+        UISwitch *sw              = [[UISwitch alloc] init];
+        sw.on                     = RLShowBadges();
+        [sw addTarget:self action:@selector(badgesToggled:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView        = sw;
+        cell.selectionStyle       = UITableViewCellSelectionStyleNone;
+    }
+    else if (indexPath.section == RLSetMusic) {
+        cell.textLabel.text  = @"Launcher Music";
+        cell.imageView.image = [UIImage systemImageNamed:@"music.note"];
+        cell.accessoryType   = UITableViewCellAccessoryDisclosureIndicator;
+    }
+    else if (indexPath.row == 0) {
+        cell.textLabel.text  = @"How the Library Works";
+        cell.imageView.image = [UIImage systemImageNamed:@"questionmark.circle"];
+    }
+    else {
+        cell.textLabel.text       = @"Version";
+        cell.detailTextLabel.text = @RSDK_IOS_PORT_VERSION;
+        cell.selectionStyle       = UITableViewCellSelectionStyleNone;
+    }
+    return cell;
+}
+
+- (void)badgesToggled:(UISwitch *)sw
+{
+    NSMutableDictionary *prefs = RLLoadPrefs(self.docs);
+    prefs[@"badges"]           = @(sw.on);
+    RLSavePrefs(self.docs, prefs);
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == RLSetOrder) {
+        if (indexPath.row < 3) {
+            NSMutableDictionary *prefs = RLLoadPrefs(self.docs);
+            prefs[@"sort"]             = @[ @"recent", @"name", @"custom" ][(NSUInteger)indexPath.row];
+            RLSavePrefs(self.docs, prefs);
+            [tableView reloadSections:[NSIndexSet indexSetWithIndex:RLSetOrder] withRowAnimation:UITableViewRowAnimationNone];
+        }
+        else {
+            RLArrangeViewController *vc = [[RLArrangeViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+            vc.docs                     = self.docs;
+            [self.navigationController pushViewController:vc animated:YES];
+        }
+    }
+    else if (indexPath.section == RLSetMusic) {
+        [self.library openMusic];
+    }
+    else if (indexPath.section == RLSetAbout && indexPath.row == 0) {
+        [self.library showHelp];
+    }
+}
+
+@end
+
+// ---------------------------------------------------------------------------------------------
 // library screen
 // ---------------------------------------------------------------------------------------------
 
@@ -1726,7 +1970,7 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
 
     // round black buttons: + (add game), gear (help & folders), music
     UIBarButtonItem *add   = [self roundButton:@"plus" action:@selector(addGame) label:@"Add game"];
-    UIBarButtonItem *gear  = [self roundButton:@"gearshape.fill" action:@selector(showHelp) label:@"Help"];
+    UIBarButtonItem *gear  = [self roundButton:@"gearshape.fill" action:@selector(openLibrarySettings) label:@"Settings"];
     UIBarButtonItem *music = [self roundButton:@"music.note" action:@selector(openMusic) label:@"Music"];
     self.navigationItem.rightBarButtonItems = @[ add ];
     self.navigationItem.leftBarButtonItems  = @[ gear, music ];
@@ -1868,6 +2112,14 @@ typedef NS_ENUM(NSInteger, RLSettingsSection) {
     if (!path || (NSUInteger)path.item >= self.games.count)
         return;
     [self openSettings:self.games[(NSUInteger)path.item]];
+}
+
+- (void)openLibrarySettings
+{
+    RLSettingsViewController *vc = [[RLSettingsViewController alloc] init];
+    vc.docs                      = self.docs;
+    vc.library                   = self;
+    [self.navigationController pushViewController:vc animated:YES];
 }
 
 - (void)openMusic
