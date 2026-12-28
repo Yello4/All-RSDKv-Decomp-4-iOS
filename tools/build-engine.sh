@@ -1,5 +1,6 @@
 #!/bin/bash
 # build-engine.sh <Engine> : compiles one RSDK engine for iOS arm64 and pre-links it to build-engines/out/<Engine>.o
+# ALLRSDK_SDK=iphonesimulator builds for the iOS Simulator (default iphoneos).
 # Needs: SDL2_PREFIX (SDL2 install), DEPS_DIR (libogg/libvorbis/libtheora sources), PORT_VERSION.
 set -euo pipefail
 E="$1"
@@ -7,6 +8,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 B="$ROOT/build-engines/$E"
 cmake -S "$ROOT/engines" -B "$B" -G "Unix Makefiles" \
     -DCMAKE_SYSTEM_NAME=iOS \
+    -DCMAKE_OSX_SYSROOT="${ALLRSDK_SDK:-iphoneos}" \
     -DCMAKE_OSX_ARCHITECTURES=arm64 \
     -DCMAKE_OSX_DEPLOYMENT_TARGET="${IOS_DEPLOYMENT_TARGET:-13.0}" \
     -DCMAKE_BUILD_TYPE=Release \

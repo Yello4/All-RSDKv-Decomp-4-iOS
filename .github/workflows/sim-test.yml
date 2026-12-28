@@ -1,0 +1,213 @@
+name: Simulator smoke test
+
+# Builds the app for the iOS Simulator (arm64), boots a simulator, seeds Documents with EMPTY placeholder game folders
+# (no SEGA data, ever), launches the app, drives a few taps with idb and screenshots each step. Then it starts two
+# placeholder "games" through Launcher/relaunch.txt to check that a game that can't load doesn't crash the app.
+# Everything is uploaded as the artifact sim-test-results.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [sim-test]   # a workflow only on this branch can't be dispatched by API, so pushing here runs it
+
+env:
+  SDL2_VERSION: "2.30.9"
+  OGG_VERSION: "1.3.5"
+  VORBIS_VERSION: "1.3.7"
+  THEORA_VERSION: "1.1.1"
+  IOS_DEPLOYMENT_TARGET: "13.0"
+  ENGINES: "RSDKv2 RSDKv3 RSDKv4 RSDKv4Plus RSDKv5 RSDKv5U"
+  ALLRSDK_SDK: iphonesimulator
+  BUNDLE_ID: io.github.yello4.allrsdk
+  OUT: ${{ github.workspace }}/sim-results
+
+jobs:
+  sim-test:
+    runs-on: macos-15
+    timeout-minutes: 100
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Toolchain info
+        run: |
+          mkdir -p "$OUT"
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          echo "PORT_VERSION=0.0.${GITHUB_RUN_NUMBER}-sim" >> "$GITHUB_ENV"
+
+      - name: Fetch libogg / libvorbis / libtheora sources
+        run: |
+          set -euo pipefail
+          mkdir -p build-deps
+          fetch() {
+            for base in https://ftp.osuosl.org/pub/xiph/releases https://downloads.xiph.org/releases; do
+              if curl -fsSL --retry 3 "$base/$1/lib$1-$2.tar.gz" -o "$RUNNER_TEMP/lib$1.tar.gz"; then
+                tar xzf "$RUNNER_TEMP/lib$1.tar.gz" -C build-deps
+                mv "build-deps/lib$1-$2" "build-deps/lib$1"
+                return 0
+              fi
+            done
+            echo "::error::Could not download lib$1-$2"; return 1
+          }
+          fetch ogg "$OGG_VERSION"
+          fetch vorbis "$VORBIS_VERSION"
+          fetch theora "$THEORA_VERSION"
+          cp tools/ogg_config_types.h build-deps/libogg/include/ogg/config_types.h
+          echo "DEPS_DIR=$PWD/build-deps" >> "$GITHUB_ENV"
+
+      - name: Build SDL2 (static, iOS Simulator arm64)
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://github.com/libsdl-org/SDL/releases/download/release-$SDL2_VERSION/SDL2-$SDL2_VERSION.tar.gz" | tar xz -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/SDL2-$SDL2_VERSION" -B "$RUNNER_TEMP/sdl2-build" \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl2-sim" \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST=OFF
+          cmake --build "$RUNNER_TEMP/sdl2-build" --config Release -j "$(sysctl -n hw.ncpu)"
+          cmake --install "$RUNNER_TEMP/sdl2-build" --config Release
+          echo "SDL2_PREFIX=$RUNNER_TEMP/sdl2-sim" >> "$GITHUB_ENV"
+
+      - name: Build engines for the simulator (each pre-linked to one object)
+        run: |
+          set -euo pipefail
+          for E in $ENGINES; do
+            echo "::group::$E"
+            tools/build-engine.sh "$E" || { echo "::error::$E failed"; grep -E "error:" -A3 "build-engines/$E.log" | head -80; exit 1; }
+            echo "::endgroup::"
+          done
+          ls -la build-engines/out
+
+      - name: Configure app (CMake, Xcode generator, simulator)
+        run: |
+          cmake -S . -B build-sim -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
+            -DSDL2_DIR="$SDL2_PREFIX/lib/cmake/SDL2" \
+            -DALLRSDK_DEPS_DIR="$DEPS_DIR" \
+            -DALLRSDK_ENGINE_DIR="$PWD/build-engines/out" \
+            -DALLRSDK_ENGINES="$(echo $ENGINES | tr ' ' ';')" \
+            -DALLRSDK_PORT_VERSION="$PORT_VERSION" \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_REQUIRED=NO \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_IDENTITY=""
+
+      - name: Build app for the simulator
+        run: |
+          set -o pipefail
+          cmake --build build-sim --config Release --target AllRSDK -- \
+            -sdk iphonesimulator ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee "$OUT/build-sim.log" | grep -E "error:|warning: .*(deprecated|unavailable)|BUILD" || true
+          grep -q "BUILD SUCCEEDED" "$OUT/build-sim.log" || { grep -E "error:|ld: |Undefined symbols|duplicate symbol" -A4 "$OUT/build-sim.log" | head -150; exit 1; }
+          APP_PATH=$(find build-sim -type d -name "*.app" -path "*Release-iphonesimulator*" | head -n 1)
+          echo "APP_PATH=$PWD/$APP_PATH" >> "$GITHUB_ENV"
+          BIN="$APP_PATH/$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_PATH/Info.plist")"
+          echo "APP_EXE=$(basename "$BIN")" >> "$GITHUB_ENV"
+          file "$BIN"; xcrun vtool -show-build "$BIN" | head -20 || true
+          nm -gU "$BIN" | grep "AllRSDK_Engine_"
+
+      - name: Install idb (UI driving)
+        continue-on-error: true
+        run: |
+          brew tap facebook/fb >/dev/null && brew install idb-companion >/dev/null 2>&1 || echo "::warning::idb-companion install failed"
+          python3 -m venv "$RUNNER_TEMP/idbenv" && "$RUNNER_TEMP/idbenv/bin/pip" install -q fb-idb || echo "::warning::fb-idb install failed"
+          echo "$RUNNER_TEMP/idbenv/bin" >> "$GITHUB_PATH"
+
+      - name: Boot simulator and install
+        run: |
+          set -euo pipefail
+          xcrun simctl list runtimes
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          devs=[(rt,x) for rt,l in d.items() if "iOS" in rt for x in l]
+          for want in ("iPhone 16 Pro","iPhone 16","iPhone 15 Pro","iPhone 15"):
+              for rt,x in sorted(devs,key=lambda t:t[0],reverse=True):
+                  if x["name"]==want: print(x["udid"]); sys.exit()
+          print([x for rt,x in devs if x["name"].startswith("iPhone")][0]["udid"])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl list devices | grep "$UDID" | tee "$OUT/device.txt"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP_PATH"
+          DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)
+          echo "DATA=$DATA" >> "$GITHUB_ENV"
+          echo "data container: $DATA"
+
+      - name: Seed Documents with placeholder game folders (no real data)
+        run: |
+          set -euo pipefail
+          D="$DATA/Documents"
+          mkdir -p "$D/Games/Sonic Origins" "$D/Games/Sonic Mania" "$D/Games/Test v4"
+          for f in Sonic1 Sonic2 SonicCD; do printf 'placeholder, not game data\n' > "$D/Games/Sonic Origins/$f.rsdk"; done
+          printf 'placeholder, not game data\n' > "$D/Games/Sonic Mania/Data.rsdk"
+          printf 'placeholder, not game data\n' > "$D/Games/Test v4/Data.rsdk"
+          find "$D" | sort
+
+      - name: Launch, screenshot, drive the library
+        continue-on-error: true
+        run: |
+          set -x
+          S="$OUT/shots"; mkdir -p "$S"
+          shot() { xcrun simctl io "$UDID" screenshot "$S/$1.png" || true; }
+          running() { xcrun simctl spawn "$UDID" launchctl list | grep -i "$BUNDLE_ID" || echo "NOT RUNNING"; }
+          xcrun simctl launch --terminate-running-process --stdout="$OUT/app-stdout-1.txt" --stderr="$OUT/app-stderr-1.txt" "$UDID" "$BUNDLE_ID"
+          sleep 6;  shot 01-launch-6s
+          sleep 10; shot 02-launch-16s
+          running | tee "$OUT/running-after-launch.txt"
+          if command -v idb >/dev/null; then
+            idb list-targets || true
+            python3 tools/sim-ui.py "$UDID" "$S" 03-library-ax
+            python3 tools/sim-ui.py "$UDID" "$S" 04-tap-origins "Origins"
+            python3 tools/sim-ui.py "$UDID" "$S" 05-tap-back "Back"
+            python3 tools/sim-ui.py "$UDID" "$S" 06-tap-settings "Settings"
+            running | tee "$OUT/running-after-taps.txt"
+          else
+            echo "idb not available: no taps"
+          fi
+
+      - name: Start placeholder games via relaunch.txt (expect "can't load", not a crash)
+        continue-on-error: true
+        run: |
+          set -x
+          S="$OUT/shots"; mkdir -p "$S"
+          D="$DATA/Documents"
+          n=1
+          for spec in "Sonic Mania|RSDKv5" "Test v4|RSDKv4"; do
+            name="${spec%%|*}"; eng="${spec##*|}"; n=$((n+1))
+            xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+            printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$D/Games/$name" "$D/Games/$name/saves" "$name" "$eng" "-1" "0" > "$D/Launcher/relaunch.txt"
+            xcrun simctl launch --stdout="$OUT/app-stdout-$n.txt" --stderr="$OUT/app-stderr-$n.txt" "$UDID" "$BUNDLE_ID"
+            sleep 6;  xcrun simctl io "$UDID" screenshot "$S/1$n-$eng-6s.png" || true
+            sleep 10; xcrun simctl io "$UDID" screenshot "$S/1$n-$eng-16s.png" || true
+            (xcrun simctl spawn "$UDID" launchctl list | grep -i "$BUNDLE_ID" || echo "NOT RUNNING") | tee "$OUT/running-$eng.txt"
+            if command -v idb >/dev/null; then python3 tools/sim-ui.py "$UDID" "$S" "1$n-$eng-ax"; fi
+          done
+
+      - name: Collect logs and crash reports
+        if: always()
+        run: |
+          mkdir -p "$OUT/crashes" "$OUT/documents"
+          xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate "process == \"$APP_EXE\"" > "$OUT/syslog-app.txt" 2>&1 || true
+          ls -la ~/Library/Logs/DiagnosticReports/ > "$OUT/crashes/listing.txt" 2>&1 || true
+          find ~/Library/Logs/DiagnosticReports -iname "*AllRSDK*" -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
+          if [ -n "${DATA:-}" ]; then rsync -a "$DATA/Documents/" "$OUT/documents/" || true; fi
+          ls -R "$OUT" | head -100
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sim-test-results
+          path: sim-results
+          if-no-files-found: warn

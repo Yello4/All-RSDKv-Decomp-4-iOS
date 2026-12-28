@@ -8,12 +8,15 @@
 # libc++, UIKit, AllRSDK_* in the app) stay undefined and are resolved once by the app's final link.
 set -eu
 LIST="$1"; ENTRY="$2"; OUT="$3"; MINOS="${4:-13.0}"
-SDKVER=$(xcrun --sdk iphoneos --show-sdk-version)
+# ALLRSDK_SDK=iphonesimulator builds for the iOS Simulator (default: iphoneos, the device)
+SDK="${ALLRSDK_SDK:-iphoneos}"
+if [ "$SDK" = "iphonesimulator" ]; then PLATFORM=ios-simulator; else PLATFORM=ios; fi
+SDKVER=$(xcrun --sdk "$SDK" --show-sdk-version)
 EXP="$OUT.exports"
 echo "$ENTRY" | tr ',' '\n' > "$EXP"
 WANT=$(sort "$EXP" | tr '\n' ' ')
 
-xcrun -sdk iphoneos ld -r -arch arm64 -platform_version ios "$MINOS" "$SDKVER" \
+xcrun -sdk "$SDK" ld -r -arch arm64 -platform_version "$PLATFORM" "$MINOS" "$SDKVER" \
     -exported_symbols_list "$EXP" -filelist "$LIST" -o "$OUT.tmp.o"
 
 # Belt and braces: if this linker left other globals defined, make them static with nmedit.
