@@ -170,49 +170,54 @@ jobs:
 
       - name: Launch, screenshot, drive the library
         continue-on-error: true
+        timeout-minutes: 10
         run: |
           set -x
+          t() { perl -e 'alarm shift; exec @ARGV' "$@"; }  # t <seconds> cmd...: nothing here may hang the job
           S="$OUT/shots"; mkdir -p "$S"
-          shot() { xcrun simctl io "$UDID" screenshot "$S/$1.png" || true; }
-          running() { xcrun simctl spawn "$UDID" launchctl list | grep -i "$BUNDLE_ID" || echo "NOT RUNNING"; }
-          xcrun simctl launch --terminate-running-process --stdout="$OUT/app-stdout-1.txt" --stderr="$OUT/app-stderr-1.txt" "$UDID" "$BUNDLE_ID"
+          shot() { t 30 xcrun simctl io "$UDID" screenshot "$S/$1.png" || true; }
+          running() { t 30 xcrun simctl spawn "$UDID" launchctl list | grep -i "$BUNDLE_ID" || echo "NOT RUNNING"; }
+          t 60 xcrun simctl launch --terminate-running-process --stdout="$OUT/app-stdout-1.txt" --stderr="$OUT/app-stderr-1.txt" "$UDID" "$BUNDLE_ID"
           sleep 6;  shot 01-launch-6s
           sleep 10; shot 02-launch-16s
           running | tee "$OUT/running-after-launch.txt"
           if command -v idb >/dev/null; then
-            idb list-targets || true
-            python3 tools/sim-ui.py "$UDID" "$S" 03-library-ax
-            python3 tools/sim-ui.py "$UDID" "$S" 04-tap-origins "Origins"
-            python3 tools/sim-ui.py "$UDID" "$S" 05-tap-back "Back"
-            python3 tools/sim-ui.py "$UDID" "$S" 06-tap-settings "Settings"
+            t 60 idb list-targets || true
+            for a in "03-library-ax" "04-tap-origins|Origins" "05-tap-back|Back" "06-tap-settings|Settings"; do
+              date; t 150 python3 tools/sim-ui.py "$UDID" "$S" ${a%%|*} $( [ "${a#*|}" != "$a" ] && echo "${a#*|}" ) || echo "sim-ui $a timed out"
+            done
             running | tee "$OUT/running-after-taps.txt"
+            pkill -f idb_companion || true
           else
             echo "idb not available: no taps"
           fi
 
       - name: Start placeholder games via relaunch.txt (expect "can't load", not a crash)
         continue-on-error: true
+        timeout-minutes: 8
         run: |
           set -x
+          t() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           S="$OUT/shots"; mkdir -p "$S"
           D="$DATA/Documents"
           n=1
           for spec in "Sonic Mania|RSDKv5" "Test v4|RSDKv4"; do
             name="${spec%%|*}"; eng="${spec##*|}"; n=$((n+1))
-            xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+            date; t 30 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
             printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$D/Games/$name" "$D/Games/$name/saves" "$name" "$eng" "-1" "0" > "$D/Launcher/relaunch.txt"
-            xcrun simctl launch --stdout="$OUT/app-stdout-$n.txt" --stderr="$OUT/app-stderr-$n.txt" "$UDID" "$BUNDLE_ID"
-            sleep 6;  xcrun simctl io "$UDID" screenshot "$S/1$n-$eng-6s.png" || true
-            sleep 10; xcrun simctl io "$UDID" screenshot "$S/1$n-$eng-16s.png" || true
-            (xcrun simctl spawn "$UDID" launchctl list | grep -i "$BUNDLE_ID" || echo "NOT RUNNING") | tee "$OUT/running-$eng.txt"
-            if command -v idb >/dev/null; then python3 tools/sim-ui.py "$UDID" "$S" "1$n-$eng-ax"; fi
+            t 60 xcrun simctl launch --stdout="$OUT/app-stdout-$n.txt" --stderr="$OUT/app-stderr-$n.txt" "$UDID" "$BUNDLE_ID"
+            sleep 6;  t 30 xcrun simctl io "$UDID" screenshot "$S/1$n-$eng-6s.png" || true
+            sleep 10; t 30 xcrun simctl io "$UDID" screenshot "$S/1$n-$eng-16s.png" || true
+            (t 30 xcrun simctl spawn "$UDID" launchctl list | grep -i "$BUNDLE_ID" || echo "NOT RUNNING") | tee "$OUT/running-$eng.txt"
           done
 
       - name: Collect logs and crash reports
         if: always()
+        timeout-minutes: 5
         run: |
+          t() { perl -e 'alarm shift; exec @ARGV' "$@"; }
           mkdir -p "$OUT/crashes" "$OUT/documents"
-          xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate "process == \"$APP_EXE\"" > "$OUT/syslog-app.txt" 2>&1 || true
+          t 120 xcrun simctl spawn "$UDID" log show --last 30m --style compact --predicate "process == \"$APP_EXE\"" > "$OUT/syslog-app.txt" 2>&1 || true
           ls -la ~/Library/Logs/DiagnosticReports/ > "$OUT/crashes/listing.txt" 2>&1 || true
           find ~/Library/Logs/DiagnosticReports -iname "*AllRSDK*" -exec cp {} "$OUT/crashes/" \; 2>/dev/null || true
           if [ -n "${DATA:-}" ]; then rsync -a "$DATA/Documents/" "$OUT/documents/" || true; fi
