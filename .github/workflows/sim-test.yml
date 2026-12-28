@@ -176,17 +176,27 @@ jobs:
           t() { perl -e 'alarm shift; exec @ARGV' "$@"; }  # t <seconds> cmd...: nothing here may hang the job
           S="$OUT/shots"; mkdir -p "$S"
           shot() { t 30 xcrun simctl io "$UDID" screenshot "$S/$1.png" || true; }
-          running() { t 30 xcrun simctl spawn "$UDID" launchctl list | grep -i "$BUNDLE_ID" || echo "NOT RUNNING"; }
+          running() { pgrep -fl "AllRSDK.app/AllRSDK" || echo "NOT RUNNING"; }  # simulator apps are host processes
           t 60 xcrun simctl launch --terminate-running-process --stdout="$OUT/app-stdout-1.txt" --stderr="$OUT/app-stderr-1.txt" "$UDID" "$BUNDLE_ID"
           sleep 6;  shot 01-launch-6s
           sleep 10; shot 02-launch-16s
           running | tee "$OUT/running-after-launch.txt"
           if command -v idb >/dev/null; then
             t 60 idb list-targets || true
-            for a in "03-library-ax" "04-tap-origins|Origins" "05-tap-back|Back" "06-tap-settings|Settings"; do
-              date; t 150 python3 tools/sim-ui.py "$UDID" "$S" ${a%%|*} $( [ "${a#*|}" != "$a" ] && echo "${a#*|}" ) || echo "sim-ui $a timed out"
-            done
+            ui() { date; t 150 python3 tools/sim-ui.py "$UDID" "$S" "$@" || echo "sim-ui $1 timed out"; }
+            # nav bar buttons aren't in idb's tree: Back / the gear sit top left at about (94,49) landscape points
+            ui 03-library-ax
+            ui 04-tap-origins "Sonic Origins"
+            ui 05-group-ax
+            ui 06-tap-back "Back" "@94,49"
+            ui 07-tap-settings "Settings" "@94,49"
+            ui 08-settings-ax
             running | tee "$OUT/running-after-taps.txt"
+            t 30 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+            t 60 xcrun simctl launch "$UDID" "$BUNDLE_ID"; sleep 6
+            ui 09-tap-customize "Customize"
+            ui 10-customize-ax
+            running | tee -a "$OUT/running-after-taps.txt"
             pkill -f idb_companion || true
           else
             echo "idb not available: no taps"
@@ -208,7 +218,7 @@ jobs:
             t 60 xcrun simctl launch --stdout="$OUT/app-stdout-$n.txt" --stderr="$OUT/app-stderr-$n.txt" "$UDID" "$BUNDLE_ID"
             sleep 6;  t 30 xcrun simctl io "$UDID" screenshot "$S/1$n-$eng-6s.png" || true
             sleep 10; t 30 xcrun simctl io "$UDID" screenshot "$S/1$n-$eng-16s.png" || true
-            (t 30 xcrun simctl spawn "$UDID" launchctl list | grep -i "$BUNDLE_ID" || echo "NOT RUNNING") | tee "$OUT/running-$eng.txt"
+            (pgrep -fl "AllRSDK.app/AllRSDK" || echo "NOT RUNNING") | tee "$OUT/running-$eng.txt"
           done
 
       - name: Collect logs and crash reports
