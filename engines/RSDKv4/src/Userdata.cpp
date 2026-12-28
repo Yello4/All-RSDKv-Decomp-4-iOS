@@ -794,6 +794,9 @@ void WriteSettings()
         sprintf(buffer, "%ssettings.ini", gamePath);
 #elif RETRO_PLATFORM == RETRO_OSX
     sprintf(buffer, "%s/settings.ini", gamePath);
+#elif RETRO_PLATFORM == RETRO_iOS
+    // iOS port: gamePath is the game folder without a trailing slash; "%ssettings.ini" wrote "Games/<name>settings.ini"
+    sprintf(buffer, "%s/settings.ini", gamePath);
 #else
     sprintf(buffer, "%ssettings.ini", gamePath);
 #endif

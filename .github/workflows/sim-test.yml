@@ -119,8 +119,22 @@ jobs:
       - name: Install idb (UI driving)
         continue-on-error: true
         run: |
-          brew tap facebook/fb >/dev/null && brew install idb-companion >/dev/null 2>&1 || echo "::warning::idb-companion install failed"
-          python3 -m venv "$RUNNER_TEMP/idbenv" && "$RUNNER_TEMP/idbenv/bin/pip" install -q fb-idb || echo "::warning::fb-idb install failed"
+          set -x
+          IDBV=v1.8.0; REL=https://github.com/meta/idb/releases/download/$IDBV
+          C="$RUNNER_TEMP/idbc"; mkdir -p "$C"
+          for t in idb-companion idb-libraries; do
+            curl -fsSL --retry 3 "$REL/$t.macos-arm64.tar.gz" -o "$RUNNER_TEMP/$t.tgz" && tar xzf "$RUNNER_TEMP/$t.tgz" -C "$C" || echo "::warning::$t download failed"
+          done
+          find "$C" -maxdepth 3 | head -40
+          BIN=$(find "$C" -type f -name idb_companion -perm -u+x | head -n1)
+          echo "companion: $BIN"
+          if [ -n "$BIN" ]; then
+            printf '#!/bin/sh\nexec "%s" "$@"\n' "$BIN" | sudo tee /usr/local/bin/idb_companion >/dev/null
+            sudo chmod +x /usr/local/bin/idb_companion
+            /usr/local/bin/idb_companion --version || /usr/local/bin/idb_companion --help 2>&1 | head -5 || true
+          fi
+          python3 -m venv "$RUNNER_TEMP/idbenv"
+          "$RUNNER_TEMP/idbenv/bin/pip" install -q "$REL/fb_idb-${IDBV#v}-py3-none-any.whl" || "$RUNNER_TEMP/idbenv/bin/pip" install -q fb-idb
           echo "$RUNNER_TEMP/idbenv/bin" >> "$GITHUB_PATH"
 
       - name: Boot simulator and install
