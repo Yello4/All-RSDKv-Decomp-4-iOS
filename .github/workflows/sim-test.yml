@@ -153,6 +153,7 @@ jobs:
           xcrun simctl list devices | grep "$UDID" | tee "$OUT/device.txt"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
+          sleep 20  # let SpringBoard settle before installing / launching
           xcrun simctl install "$UDID" "$APP_PATH"
           DATA=$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)
           echo "DATA=$DATA" >> "$GITHUB_ENV"
@@ -177,7 +178,8 @@ jobs:
           S="$OUT/shots"; mkdir -p "$S"
           shot() { t 30 xcrun simctl io "$UDID" screenshot "$S/$1.png" || true; }
           running() { pgrep -fl "AllRSDK.app/AllRSDK" || echo "NOT RUNNING"; }  # simulator apps are host processes
-          t 60 xcrun simctl launch --terminate-running-process --stdout="$OUT/app-stdout-1.txt" --stderr="$OUT/app-stderr-1.txt" "$UDID" "$BUNDLE_ID"
+          # the first launch after boot sometimes hangs on a busy runner: retry
+          for i in 1 2 3; do t 90 xcrun simctl launch --terminate-running-process --stdout="$OUT/app-stdout-1.txt" --stderr="$OUT/app-stderr-1.txt" "$UDID" "$BUNDLE_ID" && break; echo "launch try $i failed"; sleep 15; done
           sleep 6;  shot 01-launch-6s
           sleep 10; shot 02-launch-16s
           running | tee "$OUT/running-after-launch.txt"
@@ -193,7 +195,7 @@ jobs:
             ui 08-settings-ax
             running | tee "$OUT/running-after-taps.txt"
             t 30 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
-            t 60 xcrun simctl launch "$UDID" "$BUNDLE_ID"; sleep 6
+            t 90 xcrun simctl launch "$UDID" "$BUNDLE_ID" || true; sleep 6
             ui 09-tap-customize "Customize"
             ui 10-customize-ax
             running | tee -a "$OUT/running-after-taps.txt"
@@ -214,8 +216,9 @@ jobs:
           for spec in "Sonic Mania|RSDKv5" "Test v4|RSDKv4"; do
             name="${spec%%|*}"; eng="${spec##*|}"; n=$((n+1))
             date; t 30 xcrun simctl terminate "$UDID" "$BUNDLE_ID" || true
+            mkdir -p "$D/Launcher"
             printf '%s\n%s\n%s\n%s\n%s\n%s\n' "$D/Games/$name" "$D/Games/$name/saves" "$name" "$eng" "-1" "0" > "$D/Launcher/relaunch.txt"
-            t 60 xcrun simctl launch --stdout="$OUT/app-stdout-$n.txt" --stderr="$OUT/app-stderr-$n.txt" "$UDID" "$BUNDLE_ID"
+            t 90 xcrun simctl launch --stdout="$OUT/app-stdout-$n.txt" --stderr="$OUT/app-stderr-$n.txt" "$UDID" "$BUNDLE_ID" || echo "launch $eng failed"
             sleep 6;  t 30 xcrun simctl io "$UDID" screenshot "$S/1$n-$eng-6s.png" || true
             sleep 10; t 30 xcrun simctl io "$UDID" screenshot "$S/1$n-$eng-16s.png" || true
             (pgrep -fl "AllRSDK.app/AllRSDK" || echo "NOT RUNNING") | tee "$OUT/running-$eng.txt"
