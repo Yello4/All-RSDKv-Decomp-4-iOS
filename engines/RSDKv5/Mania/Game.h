@@ -88,6 +88,10 @@
 // -------------------------
 
 #include "GameLink.h"
+
+#if MANIA_MOBILE_TOUCH
+#include "MobileTouchHints.h"
+#endif
 #include "GameVariables.h"
 #include "GameObjects.h"
 

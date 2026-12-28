@@ -55,6 +55,7 @@ set(ENGINE_DEFS
     RETRO_MOD_LOADER_VER=2
     RETRO_STANDALONE=0
     RETRO_DISABLE_LOG=0
+    MANIA_MOBILE_TOUCH=1 # context-aware touch controls (mania-decomp-ios-touch): engine side
     RETRO_DEV_EXTRA="iOS SDL2 - 1.1.1")
 
 # Sonic Mania game logic (C), compiled as its own object library with its own defines and merged into the same object
@@ -69,7 +70,8 @@ function(allrsdk_engine_extra)
         GAME_INCLUDE_EDITOR=0
         MANIA_PREPLUS=0
         MANIA_FIRST_RELEASE=0
-        GAME_VERSION=6)
+        GAME_VERSION=6
+        MANIA_MOBILE_TOUCH=1) # touch-control hints (MobileTouchHints.h)
     target_compile_options(mania PRIVATE -w -fno-common)
     add_dependencies(engine mania)
 endfunction()

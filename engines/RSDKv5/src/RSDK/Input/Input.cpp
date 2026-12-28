@@ -56,6 +56,10 @@ int32 RSDK::gamePadCount               = 0;
 #include "Touch/TouchOverlay.cpp"
 #endif
 
+#if RETRO_INPUTDEVICE_TOUCH
+#include "Touch/TouchInputDevice.cpp"
+#endif
+
 void RSDK::RemoveInputDevice(InputDevice *targetDevice)
 {
     if (targetDevice) {
@@ -134,6 +138,10 @@ void RSDK::InitInputDevices()
 
 #if RETRO_INPUTDEVICE_PDBOAT
     SKU::InitPaddleboatInputAPI();
+#endif
+
+#if RETRO_INPUTDEVICE_TOUCH
+    SKU::InitTouchInputAPI();
 #endif
 }
 
@@ -237,8 +245,12 @@ void RSDK::ProcessInput()
 #endif
 
 #if RETRO_TOUCH_OVERLAY
-    // on-screen d-pad / jump / pause -> controller presses (works in v5 and legacy v4/v3 modes)
-    TouchOverlay::ApplyToControllers();
+    // plain on-screen d-pad / jump / pause -> controller presses. With the context-aware Mania controls
+    // (RETRO_INPUTDEVICE_TOUCH) this only serves the legacy v4/v3 modes of RSDKv5U (Sonic Origins data).
+#if RETRO_INPUTDEVICE_TOUCH
+    if (SKU::TouchLegacyMode())
+#endif
+        TouchOverlay::ApplyToControllers();
 #endif
 
     for (int32 c = 0; c <= PLAYER_COUNT; ++c) {

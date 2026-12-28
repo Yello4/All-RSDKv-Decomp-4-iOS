@@ -4,4 +4,5 @@
 const char *getResourcesPath(void); // the chosen game's folder (data pack, Settings.ini, saves, mods, log.txt)
 bool iOS_PrepareLaunch(void);       // the shared library already picked the game
 void iOS_KeepScreenAwake(void);
+void iosHapticTap(int strength);   // touch controls: 0 = selection, 1 = light, 2 = medium (mania-decomp-ios-touch)
 #endif

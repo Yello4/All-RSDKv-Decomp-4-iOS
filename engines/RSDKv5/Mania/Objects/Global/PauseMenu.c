@@ -13,6 +13,10 @@ void PauseMenu_Update(void)
 {
     RSDK_THIS(PauseMenu);
 
+#if MANIA_MOBILE_TOUCH
+    MOBILETOUCH_MARK(menuFrame);
+#endif
+
     StateMachine_Run(self->state);
 
     self->position.x = (ScreenInfo->position.x + ScreenInfo->center.x) << 16;

@@ -170,6 +170,13 @@ void PBL_Player_Input_P1(void)
         RSDKControllerState *controller = &ControllerInfo[self->controllerID];
         RSDKAnalogState *stick          = &AnalogStickInfoL[self->controllerID];
 
+#if MANIA_MOBILE_TOUCH
+        if (self->controllerID <= CONT_P1) { // UFO stages read CONT_ANY
+            mobileTouchHints.mode = MTOUCH_MODE_PINBALL;
+            MOBILETOUCH_MARK(playFrame);
+        }
+#endif
+
         self->up    = controller->keyUp.down;
         self->down  = controller->keyDown.down;
         self->left  = controller->keyLeft.down;

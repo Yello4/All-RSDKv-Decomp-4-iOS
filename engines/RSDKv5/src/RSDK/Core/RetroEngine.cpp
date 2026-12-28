@@ -88,6 +88,11 @@ int32 RSDK::RunRetroEngine(int32 argc, char *argv[])
 
 #if RETRO_REV0U
         DetectEngineVersion();
+#if RETRO_PLATFORM == RETRO_iOS && RETRO_RENDERDEVICE_SDL2
+        // the aspect-following width is for Sonic Mania (v5 mode); legacy v4/v3 data (Sonic Origins) keeps Settings.ini's
+        if (engine.version != 5 && RenderDevice::isRunning && iOS_RestoreIniWidth())
+            RenderDevice::RefreshWindow();
+#endif
 #endif
 
         // By Default we use the dummy system so this'll never be false

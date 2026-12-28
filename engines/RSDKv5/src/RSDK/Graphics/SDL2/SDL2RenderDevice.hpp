@@ -79,3 +79,11 @@ private:
     // thingo majigo for handling video/image swapping
     static uint8 lastTextureFormat;
 };
+
+#if RETRO_PLATFORM == RETRO_iOS
+// aspect-following game width (see SDL2RenderDevice.cpp)
+extern int32 iOS_iniPixWidth;
+extern int32 iOS_iniMaxPixWidth;
+void iOS_ApplyAspectWidth();
+bool32 iOS_RestoreIniWidth(); // true if the width changed (the window needs a refresh)
+#endif

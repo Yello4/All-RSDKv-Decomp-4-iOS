@@ -39,6 +39,13 @@ set(COMMON_INCLUDES
     ${ROOT}/launcher # AllRSDK.h (the app side of the paths)
 )
 
+# Plus DLC content stays disabled in every build (Sonic Mania / RSDKv5 decompilation licence): RETRO_DISABLE_PLUS=ON is
+# what the upstream CMake turns into RSDK_AUTOBUILD=1 (see COMMON_DEFS).
+option(RETRO_DISABLE_PLUS "Disable Sonic Mania Plus DLC content (required for public builds)" ON)
+if(NOT RETRO_DISABLE_PLUS)
+    message(FATAL_ERROR "RETRO_DISABLE_PLUS must stay ON for public All-RSDK builds")
+endif()
+
 # -Dmain=... only for the engine's main.cpp; SDL must not rename main to SDL_main inside engines (the app owns SDL_main)
 set(COMMON_DEFS
     SDL_MAIN_HANDLED=1

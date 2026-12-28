@@ -18,6 +18,43 @@ uint8 RenderDevice::lastTextureFormat = -1;
 
 #define NORMALIZE(val, minVal, maxVal) ((float)(val) - (float)(minVal)) / ((float)(maxVal) - (float)(minVal))
 
+#if RETRO_PLATFORM == RETRO_iOS
+// From Infinite-fx/mania-decomp-ios-touch (patch 1): the game width follows the screen's aspect ratio
+// (e.g. 520x240 on a 19.5:9 iPhone) so pixels stay square and there are no side bars. Never narrower than the original
+// 424 px (4:3 iPads keep it, letterboxed above/below). The Settings.ini values are kept so legacy modes can go back.
+int32 RSDK::iOS_iniPixWidth    = -1;
+int32 RSDK::iOS_iniMaxPixWidth = -1;
+void RSDK::iOS_ApplyAspectWidth()
+{
+    if (iOS_iniPixWidth < 0) {
+        iOS_iniPixWidth    = videoSettings.pixWidth;
+        iOS_iniMaxPixWidth = customSettings.maxPixWidth;
+    }
+    SDL_DisplayMode dm;
+    if (SDL_GetDesktopDisplayMode(0, &dm) != 0 || dm.w <= 0 || dm.h <= 0)
+        return;
+    int32 longSide  = dm.w > dm.h ? dm.w : dm.h;
+    int32 shortSide = dm.w > dm.h ? dm.h : dm.w;
+
+    customSettings.maxPixWidth = 0;
+    videoSettings.pixHeight    = SCREEN_YSIZE;
+    videoSettings.pixWidth     = ((int32)((float)SCREEN_YSIZE * longSide / shortSide) + 3) & ~3;
+    if (videoSettings.pixWidth < DEFAULT_PIXWIDTH)
+        videoSettings.pixWidth = DEFAULT_PIXWIDTH;
+    if (videoSettings.pixWidth > SCREEN_XMAX)
+        videoSettings.pixWidth = SCREEN_XMAX;
+}
+
+bool32 RSDK::iOS_RestoreIniWidth()
+{
+    if (iOS_iniPixWidth < 0 || (videoSettings.pixWidth == iOS_iniPixWidth && customSettings.maxPixWidth == iOS_iniMaxPixWidth))
+        return false;
+    videoSettings.pixWidth     = iOS_iniPixWidth;
+    customSettings.maxPixWidth = iOS_iniMaxPixWidth;
+    return true;
+}
+#endif
+
 bool RenderDevice::Init()
 {
     const char *gameTitle = gameVerInfo.gameTitle;
@@ -45,10 +82,13 @@ bool RenderDevice::Init()
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "0");
+    SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0"); // otherwise the phone itself shows up as a "gamepad" (took player 1)
+    SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");      // sound even with the silent switch on
     videoSettings.windowed    = false;
     videoSettings.exclusiveFS = false;
     videoSettings.bordered    = false;
     flags |= SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_BORDERLESS;
+    iOS_ApplyAspectWidth(); // widescreen (mania-decomp-ios-touch); undone for legacy modes, see RunRetroEngine
 
 #elif RETRO_PLATFORM == RETRO_SWITCH
     videoSettings.windowed     = false;
@@ -314,7 +354,14 @@ void RenderDevice::FlipScreen()
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 0xFF - (dimAmount * 0xFF));
         SDL_RenderFillRect(renderer, NULL);
     }
+#if RETRO_INPUTDEVICE_TOUCH
+    if (!RSDK::SKU::TouchLegacyMode())
+        RSDK::SKU::DrawTouchOverlay(renderer); // context-aware Mania controls (v5 mode)
 #if RETRO_TOUCH_OVERLAY
+    else
+        TouchOverlay::Draw(renderer); // plain controls for the legacy v4/v3 modes
+#endif
+#elif RETRO_TOUCH_OVERLAY
     TouchOverlay::Draw(renderer);
 #endif
 

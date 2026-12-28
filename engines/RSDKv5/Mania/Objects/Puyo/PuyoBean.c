@@ -106,6 +106,13 @@ void PuyoBean_Input_Player(void)
         RSDKControllerState *controller = &ControllerInfo[self->controllerID];
         RSDKAnalogState *stick          = &AnalogStickInfoL[self->controllerID];
 
+#if MANIA_MOBILE_TOUCH
+        if (self->controllerID <= CONT_P1) { // UFO stages read CONT_ANY
+            mobileTouchHints.mode = MTOUCH_MODE_PUYO;
+            MOBILETOUCH_MARK(playFrame);
+        }
+#endif
+
         self->down  = controller->keyDown.down;
         self->left  = controller->keyLeft.down;
         self->right = controller->keyRight.down;

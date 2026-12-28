@@ -603,6 +603,14 @@ void ItemBox_GivePowerup(void)
 
                     globals->stock = ID_NONE;
 
+                    // Safety: every character that is actually in the team must be marked as owned,
+                    // otherwise the shuffle below can never finish (hard freeze, also happens in the official game
+                    // with such a save). Can happen after some encore deaths/swaps.
+                    for (int32 i = 0; i < 5; ++i) {
+                        if (playerIDs[i] < 5)
+                            globals->characterFlags |= 1 << playerIDs[i];
+                    }
+
                     int32 tempStock = 0;
                     int32 p         = 0;
                     for (; p < 5;) {

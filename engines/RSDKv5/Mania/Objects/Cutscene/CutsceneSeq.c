@@ -134,6 +134,11 @@ void CutsceneSeq_CheckSkip(uint8 skipType, EntityCutsceneSeq *seq, void (*skipCa
 {
     bool32 skipPress = ControllerInfo->keyStart.press;
 
+#if MANIA_MOBILE_TOUCH
+    if (skipType && (SceneInfo->state & ENGINESTATE_REGULAR))
+        MOBILETOUCH_MARK(skipFrame);
+#endif
+
     if (skipType && skipPress && (SceneInfo->state & ENGINESTATE_REGULAR)) {
         bool32 loadNewScene = false;
 

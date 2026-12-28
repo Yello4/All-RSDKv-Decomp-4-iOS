@@ -24,6 +24,31 @@ void iOS_KeepScreenAwake(void)
         dispatch_async(dispatch_get_main_queue(), keep);
 }
 
+// From Infinite-fx/mania-decomp-ios-touch (patch 2): light haptics for the touch controls' action / pause buttons
+static UISelectionFeedbackGenerator *hapticSelection = nil;
+static UIImpactFeedbackGenerator *hapticLight        = nil;
+static UIImpactFeedbackGenerator *hapticMedium       = nil;
+void iosHapticTap(int strength)
+{
+    dispatch_block_t tap = ^{
+        UISelectionFeedbackGenerator *selection = hapticSelection;
+        if (!selection) {
+            selection = hapticSelection = [[UISelectionFeedbackGenerator alloc] init];
+            hapticLight  = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+            hapticMedium = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        }
+        switch (strength) {
+            case 0: [selection selectionChanged]; break;
+            case 1: [hapticLight impactOccurred]; break;
+            default: [hapticMedium impactOccurred]; break;
+        }
+    };
+    if ([NSThread isMainThread])
+        tap();
+    else
+        dispatch_async(dispatch_get_main_queue(), tap);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Code mods (mod.ini LogicFile=<name>) on iOS. The engine's own search only tries lib<name>.so, which no iOS mod is.
 // Tried in order, first match wins (each failure's dlerror goes to log.txt, which shows code-signing refusals):

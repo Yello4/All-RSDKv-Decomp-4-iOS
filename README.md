@@ -63,6 +63,9 @@ GitHub Actions (`.github/workflows/build-ios.yml`) builds everything on macOS an
 publish a pre-release. Locally on a Mac: see the workflow steps (`tools/build-engine.sh <Engine>` then the Xcode build).
 
 ## Credits & licenses
+Full list: [CREDITS.md](CREDITS.md).
+- Sonic Mania iOS widescreen + context-aware touch controls: Infinite-fx,
+  [mania-decomp-ios-touch](https://github.com/Infinite-fx/mania-decomp-ios-touch) (non-commercial, licences in `LICENSES/`).
 - Retro Engine (RSDK) by Christian "Taxman" Whitehead / Evening Star.
 - RSDKv2 decompilation: Rubberduckycooly and RMGRich. RSDKv3/v4 decompilations: Rubberduckycooly and st×tic (and
   contributors). RSDKv5(U) decompilation: Rubberduckycooly and chuliRMG. Sonic Mania decompilation: Rubberduckycooly,

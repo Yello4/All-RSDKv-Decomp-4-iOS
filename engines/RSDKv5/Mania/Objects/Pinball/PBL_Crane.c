@@ -366,6 +366,11 @@ void PBL_Crane_StateCrane_Move(void)
 {
     RSDK_THIS(PBL_Crane);
 
+#if MANIA_MOBILE_TOUCH
+    mobileTouchHints.mode = MTOUCH_MODE_CRANE;
+    MOBILETOUCH_MARK(playFrame);
+#endif
+
     self->velocity.x = (-((ControllerInfo[CONT_P1].keyLeft.down || AnalogStickInfoL[CONT_P1].keyLeft.down) != 0) & 0xFFFF0000) + 0x8000;
 
     if (++self->timer == 30) {
@@ -378,6 +383,11 @@ void PBL_Crane_StateCrane_Move(void)
 void PBL_Crane_StateCrane_Controlled(void)
 {
     RSDK_THIS(PBL_Crane);
+
+#if MANIA_MOBILE_TOUCH
+    mobileTouchHints.mode = MTOUCH_MODE_CRANE;
+    MOBILETOUCH_MARK(playFrame);
+#endif
 
     EntityPBL_Crane *parent = self->parent;
 

@@ -198,6 +198,7 @@ enum GameRegions {
 #define RETRO_INPUTDEVICE_SDL2   (0)
 #define RETRO_INPUTDEVICE_GLFW   (0)
 #define RETRO_INPUTDEVICE_PDBOAT (0)
+#define RETRO_INPUTDEVICE_TOUCH  (0) // on-screen touch controls (iOS)
 
 // ============================
 // USER CORE BACKENDS
@@ -418,6 +419,11 @@ enum GameRegions {
 
 #undef RETRO_INPUTDEVICE_SDL2
 #define RETRO_INPUTDEVICE_SDL2 (1)
+
+#if RETRO_PLATFORM == RETRO_iOS
+#undef RETRO_INPUTDEVICE_TOUCH
+#define RETRO_INPUTDEVICE_TOUCH (1)
+#endif
 
 #endif
 
