@@ -1,5 +1,13 @@
 #include "RetroEngine.hpp"
 
+#if ALLRSDK_BUILD
+// All RSDK iOS: the app's pause menu (launcher/PauseMenu.mm) runs here, between frames; it blocks while the menu is open
+extern "C" void AllRSDK_FrameHook(void);
+#define ALLRSDK_FRAME_HOOK() AllRSDK_FrameHook()
+#else
+#define ALLRSDK_FRAME_HOOK()
+#endif
+
 #if !RETRO_USE_ORIGINAL_CODE
 bool usingCWD        = false;
 bool engineDebugMode = false;
@@ -541,6 +549,7 @@ void RetroEngine::Run()
 
         Engine.deltaTime = 1.0 / 60;
 #endif
+        ALLRSDK_FRAME_HOOK();
         running = ProcessEvents();
 
         // Focus Checks

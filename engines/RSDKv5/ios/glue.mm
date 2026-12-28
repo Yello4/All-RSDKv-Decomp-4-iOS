@@ -11,7 +11,7 @@ const char *getResourcesPath(void) { return AllRSDK_GameRoot(); }
 
 bool iOS_PrepareLaunch(void)
 {
-    AllRSDK_Log("[RSDKv5] starting engine (revision %d, Sonic Mania game code linked in, Mania Touch Controls built in)", RETRO_REVISION);
+    AllRSDK_Log("[RSDKv5] starting engine (revision %d, Sonic Mania game code linked in, code mods: iOS .dylib/.framework)", RETRO_REVISION);
     return true;
 }
 
@@ -25,43 +25,79 @@ void iOS_KeepScreenAwake(void)
 }
 
 // ---------------------------------------------------------------------------------------------
-// Mania Touch Controls (RSDKModding/RSDKv5-Example-Mods, by Ducky / Rubberduckycooly), compiled into this engine
-// the way WamWooWam's iOS fork ships it, because iOS apps can't load a mod's .dylib from Documents. The mod's own
-// objects are pre-linked on their own (engine.cmake) and export only these two symbols. The mod folder
-// Games/<game>/mods/ManiaTouchControls (mod.ini + sprites) is written by the launcher; its mod.ini says
-// LogicFile=ManiaTouchControls, which Link::Open() hands to AllRSDK_StaticModOpen() below.
+// Code mods (mod.ini LogicFile=<name>) on iOS. The engine's own search only tries lib<name>.so, which no iOS mod is.
+// Tried in order, first match wins (each failure's dlerror goes to log.txt, which shows code-signing refusals):
+//   1. the mod folder:  <mod>/<name>.dylib, <mod>/lib<name>.dylib, <mod>/<name>.framework/<name>, <mod>/<name>
+//   2. the app bundle:  Frameworks/<name>.dylib, Frameworks/lib<name>.dylib, Frameworks/<name>.framework/<name>,
+//                       <app>/<name>.dylib (where ESign & co. put an injected dylib / framework, signed with the app)
+// iOS only maps code whose signature it trusts: an unsigned .dylib copied into Documents is refused by the kernel;
+// one signed with the same certificate as the app (or injected into the IPA by the signing tool) can load.
 // ---------------------------------------------------------------------------------------------
-#if ALLRSDK_STATIC_MODS
+#include <dlfcn.h>
 #include <string.h>
-extern "C" int MTC_LinkModLogic(void *info, const char *id);
-extern "C" char MTC_modInfo;
-static int g_staticModMTC = 0;
+#include <unistd.h>
+#include <string>
+#include <sys/stat.h>
 
-extern "C" void *AllRSDK_StaticModOpen(const char *path)
+static bool V5_FileExists(const std::string &p)
 {
-    if (!path)
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+extern "C" void *AllRSDK_V5_OpenModLogic(const char *cpath)
+{
+    if (!cpath || !*cpath)
         return NULL;
-    const char *base = strrchr(path, '/');
-    base             = base ? base + 1 : path;
-    if (strstr(base, "ManiaTouchControls")) {
-        AllRSDK_Log("[RSDKv5] mod logic '%s' -> built-in Mania Touch Controls", base);
-        return &g_staticModMTC;
+    std::string path = cpath;
+    if (path[0] != '/') { // relative to the game folder (the app chdir()s there)
+        char cwd[1024];
+        if (getcwd(cwd, sizeof(cwd)))
+            path = std::string(cwd) + "/" + path;
     }
+    std::string dir  = path.substr(0, path.find_last_of('/') + 1);
+    std::string name = path.substr(path.find_last_of('/') + 1);
+    for (const char *ext : { ".dylib", ".so", ".dll" }) { // LogicFile may name its extension
+        size_t n = strlen(ext);
+        if (name.size() > n && name.compare(name.size() - n, n, ext) == 0) {
+            name = name.substr(0, name.size() - n);
+            break;
+        }
+    }
+    std::string bundle, frameworks;
+    @autoreleasepool {
+        bundle     = [NSBundle mainBundle].bundlePath.fileSystemRepresentation;
+        frameworks = [NSBundle mainBundle].privateFrameworksPath.fileSystemRepresentation;
+    }
+    std::string candidates[] = {
+        dir + name + ".dylib",
+        dir + "lib" + name + ".dylib",
+        dir + name + ".framework/" + name,
+        dir + name,
+        frameworks + "/" + name + ".dylib",
+        frameworks + "/lib" + name + ".dylib",
+        frameworks + "/" + name + ".framework/" + name,
+        bundle + "/" + name + ".dylib",
+        bundle + "/lib" + name + ".dylib",
+    };
+    bool any = false;
+    for (const std::string &c : candidates) {
+        if (!V5_FileExists(c))
+            continue;
+        any     = true;
+        void *h = dlopen(c.c_str(), RTLD_LOCAL | RTLD_LAZY);
+        if (h) {
+            AllRSDK_Log("[RSDKv5] mod logic '%s' loaded from %s", name.c_str(), c.c_str());
+            return h;
+        }
+        const char *err = dlerror();
+        AllRSDK_Log("[RSDKv5] mod logic '%s': %s can't be loaded: %s", name.c_str(), c.c_str(), err ? err : "?");
+    }
+    if (!any)
+        AllRSDK_Log("[RSDKv5] mod logic '%s': no iOS build found (looked for %s.dylib / lib%s.dylib / %s.framework in the mod "
+                    "folder and in the app's Frameworks). Windows .dll / Linux .so files can't run on iOS.",
+                    name.c_str(), name.c_str(), name.c_str(), name.c_str());
     return NULL;
 }
-
-extern "C" int AllRSDK_StaticModIs(void *handle) { return handle && handle == (void *)&g_staticModMTC; }
-
-extern "C" void *AllRSDK_StaticModSymbol(void *handle, const char *symbol)
-{
-    if (handle != (void *)&g_staticModMTC || !symbol)
-        return NULL;
-    if (!strcmp(symbol, "LinkModLogic"))
-        return (void *)&MTC_LinkModLogic;
-    if (!strcmp(symbol, "modInfo"))
-        return (void *)&MTC_modInfo;
-    return NULL; // no UnloadMod
-}
-#endif
 
 extern "C" int ALLRSDK_V5_ENTRY(int argc, char *argv[]) { return ALLRSDK_V5_MAIN(argc, argv); }

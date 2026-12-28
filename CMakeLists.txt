@@ -68,6 +68,7 @@ add_executable(AllRSDK MACOSX_BUNDLE
     launcher/Shared.mm
     launcher/GameLibrary.mm
     launcher/LauncherMusic.mm
+    launcher/PauseMenu.mm
     ${RESOURCES}
 )
 

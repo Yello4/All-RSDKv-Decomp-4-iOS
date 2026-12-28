@@ -1,7 +1,8 @@
 // All-RSDK iOS: app entry (SDL_main), shared paths for the engines (AllRSDK.h), mod config, data detection and the
 // HOW TO USE.txt file. One engine runs per app launch: the game library picks a game, the app changes into that game's
-// folder and calls that engine's entry point. To switch games, close the app from the app switcher and open it again
-// (every decompilation keeps its state in globals and none of them can be shut down and booted again safely).
+// folder and calls that engine's entry point. To switch games the app closes and is opened again (the pause menu,
+// PauseMenu.mm, does that; every decompilation keeps its state in globals and none of them can be shut down and booted
+// again safely). "Restart Game" leaves Launcher/relaunch.txt behind so the next start skips the library.
 //
 // No game data is bundled with the app.
 
@@ -20,11 +21,11 @@
 #include <cstdio>
 #include <cstdarg>
 #include <cstring>
+#include <cstdlib>
 
 #include "AllRSDK.h"
 #include "Library.hpp"
 #include "LauncherMusic.h"
-#include "MTCArt.h"
 
 #ifndef RSDK_IOS_PORT_VERSION
 #define RSDK_IOS_PORT_VERSION "dev"
@@ -592,44 +593,6 @@ RLDataInfo RL_DetectData(const std::string &gameDir)
 }
 
 // ---------------------------------------------------------------------------------------------
-// Built-in Mania Touch Controls (RSDKv5 / RSDKv5U): the mod's code is compiled into those engines; this writes its
-// mod folder (mod.ini + sprites) into the game's mods/ so the engine's mod loader picks it up. Files already there
-// are kept, so the original mod's art can be dropped in. Returns true when the folder was made just now.
-// ---------------------------------------------------------------------------------------------
-static const char *kTouchModFolder = "ManiaTouchControls";
-
-static void WriteBytesIfMissing(const std::string &path, const void *data, size_t size)
-{
-    if (FileSize(path) > 0)
-        return;
-    FILE *f = fopen(path.c_str(), "wb");
-    if (!f)
-        return;
-    fwrite(data, 1, size, f);
-    fclose(f);
-}
-
-static bool InstallBuiltinTouchMod(const std::string &modsDir)
-{
-    std::string dir = modsDir + "/" + kTouchModFolder;
-    bool fresh      = !IsDir(dir);
-    MakeDir(dir + "/Data/Sprites/Global");
-    if (iOS_FindNoCase(dir, "mod.ini").empty()) {
-        const char *ini = "Name=Mania Touch Controls\n"
-                          "Description=On-screen touch controls for Sonic Mania (mod by Ducky / RSDKModding, built into All RSDK)\n"
-                          "Author=Ducky (RSDKModding)\n"
-                          "Version=1.0.0\n"
-                          "TargetVersion=5\n"
-                          "ModID=ManiaTouchControls\n"
-                          "LogicFile=ManiaTouchControls\n";
-        WriteBytesIfMissing(dir + "/mod.ini", ini, strlen(ini));
-    }
-    WriteBytesIfMissing(dir + "/Data/Sprites/Global/TouchControls.gif", kMTCArtGif, sizeof(kMTCArtGif));
-    WriteBytesIfMissing(dir + "/Data/Sprites/Global/TouchControls.bin", kMTCArtBin, sizeof(kMTCArtBin));
-    return fresh;
-}
-
-// ---------------------------------------------------------------------------------------------
 
 static void WriteHelpFile(const std::string &docs)
 {
@@ -665,12 +628,16 @@ static void WriteHelpFile(const std::string &docs)
     fprintf(f, "  A mod is a folder with mod.ini next to its Data folder: Games/<game>/mods/<Mod>/mod.ini + Data/...\n");
     fprintf(f, "  Text-script mods (TxtScripts=true) also need the decompiled Scripts folder in the game folder\n");
     fprintf(f, "  (Scripts/Global/... from RSDKModding/RSDKv3- or RSDKv4-Script-Decompilation).\n");
-    fprintf(f, "  Every start writes mods/modlog.txt. Sonic Mania code mods (.dll/.so) can't run on iOS; data mods can.\n");
-    fprintf(f, "  Exception: Mania Touch Controls (by Ducky / RSDKModding) is built into the RSDKv5 / RSDKv5U engines. Its\n");
-    fprintf(f, "  folder mods/ManiaTouchControls is added (switched on) the first time a Mania game starts. The app draws its\n");
-    fprintf(f, "  own button art; to use the mod's original art, copy its Data/Sprites/Global/TouchControls.bin and .gif\n");
-    fprintf(f, "  into mods/ManiaTouchControls/Data/Sprites/Global/ (replace the files there).\n");
+    fprintf(f, "  Every start writes mods/modlog.txt. Data mods work in every engine.\n");
+    fprintf(f, "  Sonic Mania code mods (mod.ini LogicFile=...): Windows .dll / Linux .so files can't run on iOS. An iOS arm64\n");
+    fprintf(f, "  build of the mod (<name>.dylib or <name>.framework) is looked for in the mod's folder and inside the app\n");
+    fprintf(f, "  (Frameworks). iOS only runs signed code: inject the .dylib with your signer (e.g. ESign) so it is signed with\n");
+    fprintf(f, "  the app; an unsigned file in Files is refused. log.txt says what happened (e.g. Mania Touch Controls).\n");
     fprintf(f, "  RSDKv2 (Sonic Nexus) has simple built-in controls: d-pad left, jump right, START top right.\n\n");
+    fprintf(f, "PAUSE MENU\n");
+    fprintf(f, "  Every game has a small pause button at the top centre of the screen: Resume, Restart Game, Back to Library.\n");
+    fprintf(f, "  Restart and Back to Library close All RSDK (iOS can't swap engines while one runs); open it again from the\n");
+    fprintf(f, "  Home Screen. After Restart Game the same game starts right away. Unsaved progress is lost.\n\n");
     fprintf(f, "DELETING A GAME\n");
     fprintf(f, "  Long-press a game (or ... > Delete Game) and confirm. Deletes the whole Games/<name> folder: data, saves,\n");
     fprintf(f, "  mods, settings and art. It can't be undone.\n\n");
@@ -678,7 +645,8 @@ static void WriteHelpFile(const std::string &docs)
     fprintf(f, "  Music button in the library: Choose Music, on/off, volume, Remove. Or put one audio file in Launcher/\n");
     fprintf(f, "  (.ogg, .mp3, .m4a, .wav). Nothing is bundled. It stops when a game starts.\n\n");
     fprintf(f, "SWITCHING GAMES\n");
-    fprintf(f, "  Close the app from the app switcher and open it again; the library shows at every start.\n\n");
+    fprintf(f, "  Pause button (top centre) > Back to Library, then open the app again. Closing it from the app switcher\n");
+    fprintf(f, "  works too; the library shows at every start.\n\n");
     fprintf(f, "Send log.txt (and mods/modlog.txt) from the game's folder if something goes wrong.\n");
     fclose(f);
 }
@@ -721,6 +689,61 @@ static void KeepAwake()
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Restart Game (pause menu): the game is written to Documents/Launcher/relaunch.txt before the app closes; the next start
+// reads it once (and deletes it straight away, so a game that crashes on boot can't lock the app out of the library).
+// ---------------------------------------------------------------------------------------------
+static IOSGameChoice g_current;
+
+void AllRSDK_SetCurrentChoice(const IOSGameChoice &choice) { g_current = choice; }
+
+static std::string RelaunchPath(const std::string &docs) { return docs + "/Launcher/relaunch.txt"; }
+
+bool iOS_WriteRelaunchChoice(const std::string &docs)
+{
+    if (g_current.root.empty())
+        return false;
+    FILE *f = fopen(RelaunchPath(docs).c_str(), "w");
+    if (!f)
+        return false;
+    fprintf(f, "%s\n%s\n%s\n%s\n%d\n%d\n", g_current.root.c_str(), g_current.saves.c_str(), g_current.name.c_str(),
+            RL_EngineKey(g_current.engine), g_current.origins, g_current.legacyRoot ? 1 : 0);
+    fclose(f);
+    return true;
+}
+
+void iOS_ClearRelaunchChoice(const std::string &docs) { remove(RelaunchPath(docs).c_str()); }
+
+bool iOS_TakeRelaunchChoice(const std::string &docs, IOSGameChoice *choice)
+{
+    std::string path = RelaunchPath(docs);
+    FILE *f          = fopen(path.c_str(), "r");
+    if (!f)
+        return false;
+    std::vector<std::string> lines;
+    char buf[2048];
+    while (fgets(buf, sizeof(buf), f)) {
+        std::string l = buf;
+        while (!l.empty() && (l.back() == '\n' || l.back() == '\r'))
+            l.pop_back();
+        lines.push_back(l);
+    }
+    fclose(f);
+    remove(path.c_str());
+    if (lines.size() < 6 || !IsDir(lines[0]))
+        return false;
+    RLEngine e = RL_EngineFromKey(lines[3]);
+    if (e == RLEngineUnknown || !RL_EngineIncluded(e))
+        return false;
+    choice->root       = lines[0];
+    choice->saves      = lines[1].empty() ? lines[0] : lines[1];
+    choice->name       = lines[2];
+    choice->engine     = e;
+    choice->origins    = atoi(lines[4].c_str());
+    choice->legacyRoot = atoi(lines[5].c_str()) != 0;
+    return true;
+}
+
 // SDL2main's UIKit app delegate calls this (SDL_main) on the main thread.
 int main(int argc, char *argv[])
 {
@@ -734,8 +757,9 @@ int main(int argc, char *argv[])
     WriteHelpFile(g_docs);
 
     IOSGameChoice choice;
-    if (!iOS_RunGameLibrary(g_docs, &choice))
+    if (!iOS_TakeRelaunchChoice(g_docs, &choice) && !iOS_RunGameLibrary(g_docs, &choice))
         return 0;
+    AllRSDK_SetCurrentChoice(choice);
 
     g_root    = choice.root;
     g_saves   = choice.saves;
@@ -762,15 +786,7 @@ int main(int argc, char *argv[])
 
     // keep new mod folders listed (in this engine's modconfig.ini format) so the engine and the library agree
     std::string modsDir = g_root + "/mods";
-    bool v5Engine       = choice.engine == RLEngineV5 || choice.engine == RLEngineV5U;
-    bool freshTouchMod  = v5Engine && InstallBuiltinTouchMod(modsDir);
     std::vector<IOSMod> mods = iOS_ScanMods(modsDir);
-    if (freshTouchMod) { // on by default the first time; switch it off in ... > Mods like any mod
-        for (auto &m : mods)
-            if (m.folder == kTouchModFolder)
-                m.active = true;
-        AllRSDK_Log("[launcher] added the built-in Mania Touch Controls mod (mods/%s)", kTouchModFolder);
-    }
     if (!mods.empty())
         iOS_SaveModConfig(modsDir, mods, choice.engine);
     for (auto &m : mods)

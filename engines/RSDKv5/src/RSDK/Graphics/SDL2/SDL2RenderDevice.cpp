@@ -780,6 +780,9 @@ void RenderDevice::ProcessEvent(SDL_Event event)
 #if RETRO_REV02
             SKU::userCore->focusState = 1;
 #endif
+#if RETRO_PLATFORM == RETRO_iOS
+            touchInfo.count = 0; // no finger stays held while the app is away
+#endif
             break;
 
         case SDL_APP_TERMINATING: isRunning = false; break;
@@ -826,10 +829,29 @@ void RenderDevice::ProcessEvent(SDL_Event event)
             for (int32 i = 0; i < count; i++) {
                 SDL_Finger *finger = SDL_GetTouchFinger(event.tfinger.touchId, i);
                 if (finger) {
+                    float fx = finger->x, fy = finger->y;
+#if RETRO_PLATFORM == RETRO_iOS
+                    // SDL gives 0..1 of the whole window; the game is drawn into a letterboxed logical area
+                    // (SDL_RenderSetLogicalSize(pixWidth, SCREEN_YSIZE)), so map onto that area like the picture
+                    int32 ww = 0, wh = 0;
+                    SDL_GetWindowSize(window, &ww, &wh);
+                    if (ww > 0 && wh > 0 && videoSettings.pixWidth > 0) {
+                        float lw = (float)videoSettings.pixWidth, lh = (float)SCREEN_YSIZE;
+                        float scale = ((float)ww / lw) < ((float)wh / lh) ? ((float)ww / lw) : ((float)wh / lh);
+                        float vw = lw * scale, vh = lh * scale;
+                        float ox = (ww - vw) * 0.5f, oy = (wh - vh) * 0.5f;
+                        fx = (fx * ww - ox) / vw;
+                        fy = (fy * wh - oy) / vh;
+                        fx = fx < 0.0f ? 0.0f : (fx > 1.0f ? 1.0f : fx);
+                        fy = fy < 0.0f ? 0.0f : (fy > 1.0f ? 1.0f : fy);
+                    }
+#endif
                     touchInfo.down[touchInfo.count] = true;
-                    touchInfo.x[touchInfo.count]    = finger->x;
-                    touchInfo.y[touchInfo.count]    = finger->y;
+                    touchInfo.x[touchInfo.count]    = fx;
+                    touchInfo.y[touchInfo.count]    = fy;
                     touchInfo.count++;
+                    if (touchInfo.count >= 0x10)
+                        break;
                 }
             }
             break;

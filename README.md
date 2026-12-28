@@ -50,12 +50,11 @@ libtheora once. The launcher (`launcher/`) picks a game, changes into its folder
 - `Ini.cpp` (v2, v3, v4, v4+): 1 KB path/line buffers, bounded line reads.
 - RSDKv2: on-screen touch controls (`engines/RSDKv2/ios/TouchControls.hpp`, `glue.cpp`), always drawn; fingers come from
   SDL's touch state, polled each frame and from the `SDL_FINGER*` events.
-- RSDKv5 / RSDKv5U: the **Mania Touch Controls** mod (by Ducky, RSDKModding/RSDKv5-Example-Mods) and the C
-  RSDKv5-GameAPI it is written against are compiled in (`engines/RSDKv5/mods/`), following WamWooWam's iOS fork of
-  RSDKv5. The mod is pre-linked on its own (its globals share Sonic Mania's names) and `Link::Open()` hands
-  `LogicFile=ManiaTouchControls` to it instead of a `.dylib`. The launcher writes the mod folder
-  (`mods/ManiaTouchControls`: `mod.ini` + sprites) on a Mania game's first start. The sprites are original All RSDK
-  art (`tools/mtc-art/make_art.py`); the mod's own sheet is not included because it has no license.
+- RSDKv5 / RSDKv5U: touches go from SDL's finger events into the engine's `touchInfo` (all fingers, mapped onto the
+  letterboxed game area) for code mods such as Mania Touch Controls. No mod is built in. `Link::Open()` also looks for a
+  mod's `LogicFile` as an iOS `.dylib` / `.framework` in the mod folder and in the app's `Frameworks`
+  (`engines/RSDKv5/ios/glue.mm`); iOS only loads it when it is signed with the app (e.g. injected by the signer).
+- Every engine calls `AllRSDK_FrameHook()` once per frame: the app's pause menu (`launcher/PauseMenu.mm`).
 - RSDKv3: the launcher's Origins setting overrides `GameType`.
 - Each engine's `ios/glue.mm` maps its old iOS hooks to the shared launcher.
 
@@ -68,10 +67,6 @@ publish a pre-release. Locally on a Mac: see the workflow steps (`tools/build-en
 - RSDKv2 decompilation: Rubberduckycooly and RMGRich. RSDKv3/v4 decompilations: Rubberduckycooly and st×tic (and
   contributors). RSDKv5(U) decompilation: Rubberduckycooly and chuliRMG. Sonic Mania decompilation: Rubberduckycooly,
   chuliRMG and contributors. All from https://github.com/RSDKModding.
-- Mania Touch Controls mod: Ducky (Rubberduckycooly) and RSDKModding contributors,
-  https://github.com/RSDKModding/RSDKv5-Example-Mods (C GameAPI: https://github.com/RSDKModding/RSDKv5-GameAPI).
-  Building it into the iOS app follows WamWooWam's iOS fork, https://github.com/WamWooWam/RSDKv5-Decompilation
-  (v1.3.2-ios). Touch control art in this app: original, made for All RSDK.
 - RSDKv4+ and the earlier iOS ports (RSDKv3-iOSmodda, RSDKv4ios, rsdkv4-plusios, rsdkv5u-ios) are the bases used here.
 - SDL2, libogg/libvorbis/libtheora (Xiph.org), tinyxml2, stb, asio, theoraplay, iniparser, miniz: their own licenses.
 - Sonic the Hedgehog is a trademark of SEGA. This project is not affiliated with SEGA and contains no SEGA assets.

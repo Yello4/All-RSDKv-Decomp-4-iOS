@@ -160,6 +160,8 @@ static NSString *RLThemeKey(NSString *name, NSString *dataName, NSString *folder
         return @"absolute";
     if ([h containsString:@"mania"] || ((engine == RLEngineV5 || engine == RLEngineV5U) && !notMania))
         return @"mania";
+    if ((engine == RLEngineV5 || engine == RLEngineV5U) && notMania)
+        return @"sonic3k"; // RSDKv5 data that isn't Mania: Sonic 3 & Knuckles from Sonic Origins
     if (RLHasWord(h, @"cd") || [h containsString:@"soniccd"] || engine == RLEngineV3)
         return @"soniccd";
     if ([h containsString:@"knuckles"] || [h containsString:@"s3k"] || [h containsString:@"s3&k"] || RLHasWord(h, @"3")
@@ -170,6 +172,35 @@ static NSString *RLThemeKey(NSString *name, NSString *dataName, NSString *folder
     if (engine == RLEngineV4 || engine == RLEngineV4Plus || [h containsString:@"sonic"])
         return @"sonic1";
     return nil;
+}
+
+// A game inside a group (e.g. Sonic Origins): its own key from its folder / pack name, without the group's "origins"
+static NSString *RLStripOrigins(NSString *s)
+{
+    if (!s.length)
+        return s ?: @"";
+    NSString *out = [s stringByReplacingOccurrencesOfString:@"sonic origins" withString:@" " options:NSCaseInsensitiveSearch range:NSMakeRange(0, s.length)];
+    return [out stringByReplacingOccurrencesOfString:@"origins" withString:@" " options:NSCaseInsensitiveSearch range:NSMakeRange(0, out.length)];
+}
+
+static NSString *RLGroupTitleForKey(NSString *key)
+{
+    if ([key isEqualToString:@"sonic1"])
+        return @"Sonic the Hedgehog";
+    if ([key isEqualToString:@"sonic2"])
+        return @"Sonic the Hedgehog 2";
+    if ([key isEqualToString:@"soniccd"])
+        return @"Sonic CD";
+    if ([key isEqualToString:@"sonic3k"])
+        return @"Sonic 3 & Knuckles";
+    return nil;
+}
+
+static NSInteger RLGroupOrder(NSString *key)
+{
+    NSArray *order = @[ @"sonic1", @"sonic2", @"soniccd", @"sonic3k" ];
+    NSUInteger i   = key ? [order indexOfObject:key] : NSNotFound;
+    return i == NSNotFound ? 100 : (NSInteger)i;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -322,6 +353,9 @@ static UIImage *RLPrepareImage(UIImage *img, RLArtKind kind)
 @property (nonatomic, readonly) NSString *relativeDir;
 @property (nonatomic, readonly) NSString *dataDescription;
 @property (nonatomic) RLDataInfo detected;
+// one game of a group (a sub folder of e.g. Games/Sonic Origins): art and default name come from its own folder / pack
+@property (nonatomic) BOOL groupMember;
+@property (nonatomic, readonly) NSString *themeKey;
 // engine: game.json "engine" override, else the detected one
 @property (nonatomic, readonly) RLEngine engine;
 @property (nonatomic, readonly) BOOL engineOverridden;
@@ -342,6 +376,9 @@ static UIImage *RLPrepareImage(UIImage *img, RLArtKind kind)
 // Each item: @{ @"title": ..., @"pack": file name at the top (or nil), @"dir": sub folder name (or nil) }
 - (NSArray<NSDictionary *> *)collectionItems;
 - (RLGame *)gameForCollectionItem:(NSDictionary *)item error:(NSString **)error;
+// Every game of the group as its own RLGame (top-level packs are moved into their own sub folders first), in the order
+// Sonic 1, Sonic 2, Sonic CD, Sonic 3 & K, then the rest by name. *error gets the first item that couldn't be set up.
+- (NSArray<RLGame *> *)groupGames:(NSString **)error;
 - (BOOL)setArt:(UIImage *)image kind:(RLArtKind)kind;
 // Delete Game. A Games/<name> game: removes that whole folder (data, saves, mods, settings, art).
 // The top-level Documents game: removes only its data pack (Data.rsdk / the lone .rsdk / Data folder); its saves,
@@ -614,9 +651,17 @@ static UIImage *RLPrepareImage(UIImage *img, RLArtKind kind)
             return nil;
         }
     }
-    RLGame *g = [RLGame gameAt:[self.dir stringByAppendingPathComponent:subName] root:NO];
-    if (![g.json[@"name"] isKindOfClass:[NSString class]])
-        g.name = [NSString stringWithFormat:@"%@ · %@", self.name, subName];
+    RLGame *g     = [RLGame gameAt:[self.dir stringByAppendingPathComponent:subName] root:NO];
+    g.groupMember = YES;
+    // default name: the game's title when the folder / pack says which game it is (Sonic1u -> Sonic the Hedgehog),
+    // replacing the "<group> · <folder>" name earlier versions gave it
+    id oldName    = g.json[@"name"];
+    BOOL autoName = ![oldName isKindOfClass:[NSString class]]
+                    || [oldName isEqualToString:[NSString stringWithFormat:@"%@ · %@", self.name, subName]];
+    if (autoName) {
+        NSString *pretty = RLGroupTitleForKey(RLThemeKey(RLStripOrigins(subName), RLStripOrigins(g.dataName), @"", g.engine, g.detected.notMania));
+        g.name           = pretty ?: subName;
+    }
     // RSDKv3 needs to be told it's running Origins data (Sonic CD)
     if (g.originsMode < 0 && g.engine == RLEngineV3)
         [g setOriginsMode:1];
@@ -625,7 +670,30 @@ static UIImage *RLPrepareImage(UIImage *img, RLArtKind kind)
 
 - (NSString *)themeKey
 {
+    if (self.groupMember)
+        return RLThemeKey(RLStripOrigins(self.name), RLStripOrigins(self.dataName), RLStripOrigins(self.folderName), self.engine,
+                          self.detected.notMania);
     return RLThemeKey(self.name, self.dataName, self.folderName, self.engine, self.detected.notMania);
+}
+
+- (NSArray<RLGame *> *)groupGames:(NSString **)error
+{
+    NSMutableArray<RLGame *> *games = [NSMutableArray array];
+    for (NSDictionary *item in self.collectionItems) {
+        NSString *err = nil;
+        RLGame *g     = [self gameForCollectionItem:item error:&err];
+        if (g)
+            [games addObject:g];
+        else if (error && !*error)
+            *error = err;
+    }
+    [games sortUsingComparator:^NSComparisonResult(RLGame *a, RLGame *b) {
+        NSInteger oa = RLGroupOrder(a.themeKey), ob = RLGroupOrder(b.themeKey);
+        if (oa != ob)
+            return oa < ob ? NSOrderedAscending : NSOrderedDescending;
+        return [a.name localizedCaseInsensitiveCompare:b.name];
+    }];
+    return games;
 }
 
 - (UIImage *)themeArt:(RLArtKind)kind
@@ -990,8 +1058,8 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
     NSMutableArray *bits = [NSMutableArray array];
     NSUInteger collected = game.collectionItems.count;
     if (collected > 0) {
-        [bits addObject:[NSString stringWithFormat:@"%lu games · tap to pick one", (unsigned long)collected]];
-        self.badge.text            = @"Collection";
+        [bits addObject:[NSString stringWithFormat:@"%lu game%@ · tap to open", (unsigned long)collected, collected == 1 ? @"" : @"s"]];
+        self.badge.text            = @"Group";
         self.badge.backgroundColor = [UIColor colorWithRed:0.10 green:0.55 blue:0.25 alpha:0.92];
     }
     else if (game.dataKind == RLDataNone) {
@@ -1210,7 +1278,9 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
                                                 @"folder from Files. Changes apply when you tap Play.",
                                                 self.game.name, where];
     if (self.game.engine == RLEngineV5 || self.game.engine == RLEngineV5U)
-        text = [text stringByAppendingString:@"\n\nSonic Mania mods with code (.dll/.so) can't run on iOS; data-only mods work. Mania Touch Controls is built in (on by default)."];
+        text = [text stringByAppendingString:@"\n\nSonic Mania code mods need an iOS build (.dylib / .framework) signed with the app, "
+                                             @"e.g. injected with ESign; Windows .dll / Linux .so files can't run. Data-only mods work. "
+                                             @"log.txt says whether a mod's code loaded."];
     if (scriptsMissing)
         text = [text stringByAppendingString:@"\n\nA mod you turned on uses scripts: put the Scripts folder from the RSDK Script "
                                              @"Decompilation for this engine (RSDKv3- or RSDKv4-Script-Decompilation) in this game's folder (next to Data.rsdk, with Global inside), or that mod won't work."];
@@ -1260,6 +1330,8 @@ static NSArray<RLGame *> *RLScanGames(NSString *docs)
 
 @interface RLLibraryViewController : UIViewController
 - (instancetype)initWithDocs:(NSString *)docs;
+// a group's own library (e.g. Sonic Origins): its games as cards, a back button, nothing else
+- (instancetype)initWithDocs:(NSString *)docs group:(RLGame *)group root:(RLLibraryViewController *)root;
 - (void)playGame:(RLGame *)game;
 - (void)reloadGames;
 - (void)confirmDeleteGame:(RLGame *)game;
@@ -1976,6 +2048,8 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
 @property (nonatomic, strong) UICollectionViewFlowLayout *layout;
 @property (nonatomic, strong) UILabel *emptyLabel;
 @property (nonatomic, strong) RLGame *chosen;
+@property (nonatomic, strong) RLGame *group;                      // nil: the main library
+@property (nonatomic, weak) RLLibraryViewController *rootLibrary; // the main library (iOS_RunGameLibrary waits on it)
 @end
 
 @implementation RLLibraryViewController
@@ -1985,6 +2059,16 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
     if ((self = [super initWithNibName:nil bundle:nil])) {
         _docs      = [docs copy];
         self.title = @"Library";
+    }
+    return self;
+}
+
+- (instancetype)initWithDocs:(NSString *)docs group:(RLGame *)group root:(RLLibraryViewController *)root
+{
+    if ((self = [self initWithDocs:docs])) {
+        _group       = group;
+        _rootLibrary = root;
+        self.title   = group.name;
     }
     return self;
 }
@@ -2008,7 +2092,7 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
     dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:dim];
 
-    UIImage *title = RLLauncherImage(nil, @"title");
+    UIImage *title = self.group ? nil : RLLauncherImage(nil, @"title");
     if (title) {
         UIImageView *tv = [[UIImageView alloc] initWithImage:title];
         tv.contentMode  = UIViewContentModeScaleAspectFit;
@@ -2017,7 +2101,7 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
     }
     else {
         UILabel *tl  = [[UILabel alloc] init];
-        tl.text      = @"ALL RSDK";
+        tl.text      = self.group ? self.group.name.uppercaseString : @"ALL RSDK";
         tl.font      = [UIFont systemFontOfSize:24 weight:UIFontWeightBlack];
         tl.textColor = [UIColor whiteColor];
         tl.layer.shadowColor   = [UIColor blackColor].CGColor;
@@ -2028,6 +2112,12 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
         self.navigationItem.titleView = tl;
     }
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    // see-through top bar over the background art (the same on the group screens)
+    UINavigationBarAppearance *clear = [[UINavigationBarAppearance alloc] init];
+    [clear configureWithTransparentBackground];
+    self.navigationItem.standardAppearance   = clear;
+    self.navigationItem.scrollEdgeAppearance = clear;
+    self.navigationItem.compactAppearance    = clear;
 
     self.layout                         = [[UICollectionViewFlowLayout alloc] init];
     self.layout.minimumInteritemSpacing = 14;
@@ -2055,6 +2145,20 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
                            @"Or in the Files app open On My iPhone > All RSDK > Games, make a folder per game and copy its data in.\n\n"
                            @"No game data comes with the app: use files from games you own.";
     self.collection.backgroundView = self.emptyLabel;
+
+    if (self.group) {
+        self.emptyLabel.text = [NSString stringWithFormat:@"No games in %@ yet.\n\nPut each game's .rsdk file (from your own copy) in:\n\n%@",
+                                                          self.group.name, self.group.relativeDir];
+        // one round black back button, the library's look
+        self.navigationItem.hidesBackButton    = YES;
+        self.navigationItem.leftBarButtonItems = @[ [self roundButton:@"chevron.left" action:@selector(closeGroup) label:@"Back"] ];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(reloadGames)
+                                                     name:UIApplicationDidBecomeActiveNotification
+                                                   object:nil];
+        [self reloadGames];
+        return;
+    }
 
     // round black buttons: + (add game), gear (help & folders), music
     UIBarButtonItem *add   = [self roundButton:@"plus" action:@selector(addGame) label:@"Add game"];
@@ -2089,6 +2193,8 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
 
 - (void)dealloc { [[NSNotificationCenter defaultCenter] removeObserver:self]; }
 
+- (void)closeGroup { [self.navigationController popViewControllerAnimated:YES]; }
+
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
@@ -2118,7 +2224,16 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
 {
     if (!self.isViewLoaded)
         return;
-    self.games             = RLScanGames(self.docs);
+    if (self.group) {
+        [self.group refreshData];
+        NSString *err = nil;
+        self.games    = [self.group groupGames:&err];
+        if (err)
+            NSLog(@"[library] group %@: %@", self.group.name, err);
+    }
+    else {
+        self.games = RLScanGames(self.docs);
+    }
     self.emptyLabel.hidden = self.games.count > 0;
     [self.collection reloadData];
 }
@@ -2184,7 +2299,7 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
                                                         return;
                                                     NSString *why = nil;
                                                     BOOL ok       = [game deleteFromDisk:&why];
-                                                    [me.navigationController popToRootViewControllerAnimated:YES];
+                                                    [me.navigationController popToViewController:me animated:YES];
                                                     [me reloadGames];
                                                     if (!ok)
                                                         [me alert:@"Not deleted" text:why ?: @"Something went wrong." actions:@[]];
@@ -2235,30 +2350,10 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
 - (void)playGame:(RLGame *)game
 {
     [game refreshData];
-    NSArray<NSDictionary *> *items = game.collectionItems;
-    if (items.count > 0) {
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:game.name
-                                                                   message:@"Which game?"
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
-        __weak RLLibraryViewController *weakSelf = self;
-        for (NSDictionary *item in items) {
-            [a addAction:[UIAlertAction actionWithTitle:item[@"title"]
-                                                  style:UIAlertActionStyleDefault
-                                                handler:^(UIAlertAction *x) {
-                                                    NSString *err = nil;
-                                                    RLGame *sub   = [game gameForCollectionItem:item error:&err];
-                                                    if (!sub) {
-                                                        [weakSelf alert:@"Couldn't open that game" text:err ?: @"" actions:@[]];
-                                                        return;
-                                                    }
-                                                    [game markPlayed];
-                                                    [weakSelf playGame:sub];
-                                                }]];
-        }
-        [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-        a.popoverPresentationController.sourceView = self.view;
-        a.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
-        [self presentViewController:a animated:YES completion:nil];
+    if (game.collectionItems.count > 0) { // a group (e.g. Sonic Origins): open its own screen with one card per game
+        [game markPlayed];
+        RLLibraryViewController *vc = [[RLLibraryViewController alloc] initWithDocs:self.docs group:game root:self.rootLibrary ?: self];
+        [self.navigationController pushViewController:vc animated:YES];
         return;
     }
     if (game.dataKind == RLDataNone) {
@@ -2323,7 +2418,7 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
 - (void)boot:(RLGame *)game
 {
     [game markPlayed];
-    self.chosen = game; // iOS_RunGameLibrary sees this and returns
+    (self.rootLibrary ?: self).chosen = game; // iOS_RunGameLibrary waits on the main library and returns
 }
 
 - (void)addGame
@@ -2494,7 +2589,9 @@ typedef NS_ENUM(NSInteger, RLLibrarySettingsSection) { RLSetOrder = 0, RLSetLook
                 @"played (its code isn't decompiled).\n\n"
                 @"Tap a game to play it. Tap ••• to rename it, change its icon, banner and logo, or turn its mods on and off. "
                 @"Each game keeps its own saves (saves folder), settings and mods (mods folder).\n\n"
-                @"To switch games, close the app from the app switcher and open it again; the library shows at every start.\n\n"
+                @"Sonic Origins: put all its .rsdk files in one Games folder; its card opens a group with one card per game.\n\n"
+                @"In a game, the small pause button at the top centre opens Resume / Restart Game / Back to Library. Restart and Back "
+                @"to Library close the app; open it again from the Home Screen.\n\n"
                 
                 @"Music button (♪): loop your own track in the library. Choose Music, turn it on or off, set the volume or remove it. "
                 @"It plays the audio file in All RSDK > Launcher (.ogg, .mp3, .m4a or .wav) and stops when a game starts. No music comes with the app."

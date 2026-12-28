@@ -64,6 +64,12 @@ struct IOSGameChoice {
     bool legacyRoot = false;
 };
 
+// Restart Game from the pause menu: remember the running game so the next app start launches it without the library.
+void AllRSDK_SetCurrentChoice(const IOSGameChoice &choice);
+bool iOS_WriteRelaunchChoice(const std::string &docs);
+void iOS_ClearRelaunchChoice(const std::string &docs);
+bool iOS_TakeRelaunchChoice(const std::string &docs, IOSGameChoice *choice); // reads and deletes it
+
 // Shows the library and blocks (spinning the main run loop) until a game is picked.
 bool iOS_RunGameLibrary(const std::string &docs, IOSGameChoice *choice);
 

@@ -24,6 +24,10 @@ const char *AllRSDK_PortVersion(void);
 // Appends one line to <game>/log.txt (the launcher's own notes, before and around the engine's log).
 void AllRSDK_Log(const char *fmt, ...);
 
+// Called by every engine once per frame, between frames (launcher/PauseMenu.mm): keeps the pause button on screen and
+// runs the pause menu, blocking while it is open.
+void AllRSDK_FrameHook(void);
+
 // Engine entry points (each one lives in its own pre-linked object, see tools/prelink.sh)
 int AllRSDK_Engine_RSDKv2(int argc, char *argv[]);
 int AllRSDK_Engine_RSDKv3(int argc, char *argv[]);

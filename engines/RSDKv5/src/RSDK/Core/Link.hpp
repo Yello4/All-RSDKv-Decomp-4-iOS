@@ -1,11 +1,10 @@
 #ifndef LINK_H
 #define LINK_H
 
-#if ALLRSDK_STATIC_MODS
-// All RSDK iOS: mod logic compiled into the app (ManiaTouchControls) instead of a .dylib; see ios/glue.mm
-extern "C" void *AllRSDK_StaticModOpen(const char *path);
-extern "C" int AllRSDK_StaticModIs(void *handle);
-extern "C" void *AllRSDK_StaticModSymbol(void *handle, const char *symbol);
+#if ALLRSDK_BUILD
+// All RSDK iOS: finds a mod's LogicFile as an iOS .dylib / .framework in the mod folder or inside the app bundle
+// (ios/glue.mm), since the stock search only tries lib<name>.so here.
+extern "C" void *AllRSDK_V5_OpenModLogic(const char *path);
 #endif
 
 namespace RSDK
@@ -476,9 +475,9 @@ public:
 
     static inline Handle Open(std::string path)
     {
-#if ALLRSDK_STATIC_MODS
-        if (void *staticMod = AllRSDK_StaticModOpen(path.c_str()))
-            return (Handle)staticMod;
+#if ALLRSDK_BUILD
+        if (void *iosHandle = AllRSDK_V5_OpenModLogic(path.c_str()))
+            return (Handle)iosHandle;
 #endif
         std::string original_path = path;
 
@@ -524,10 +523,6 @@ public:
 
     static inline void Close(Handle handle)
     {
-#if ALLRSDK_STATIC_MODS
-        if (AllRSDK_StaticModIs((void *)handle))
-            return;
-#endif
         if (handle)
 #if RETRO_PLATFORM == RETRO_WIN
             FreeLibrary(handle);
@@ -540,10 +535,6 @@ public:
     {
         if (!handle)
             return NULL;
-#if ALLRSDK_STATIC_MODS
-        if (AllRSDK_StaticModIs((void *)handle))
-            return AllRSDK_StaticModSymbol((void *)handle, symbol);
-#endif
 #if RETRO_PLATFORM == RETRO_WIN
         return (void *)GetProcAddress(handle, symbol);
 #else
